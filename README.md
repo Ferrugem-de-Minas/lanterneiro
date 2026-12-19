@@ -67,6 +67,19 @@ npm run tauri build      # instalador em src-tauri/target/release/bundle/
 O build gera `.dmg`/`.app` no macOS, `.msi`/`.exe` no Windows e
 `.deb`/`.rpm`/`.AppImage` no Linux.
 
+## Versões e atualização automática
+
+Cada push na `master` roda o workflow `.github/workflows/ci.yml`, que testa, compila, assina e
+publica uma versão nova para Linux (`.AppImage` e `.deb`) em
+[Releases](https://github.com/Ferrugem-de-Minas/lanterneiro/releases). Mudanças só em documentação não
+geram versão.
+
+O app instalado procura versão nova ao abrir e a cada 5 minutos, baixa em segundo plano e pergunta
+antes de reiniciar. Prefira o **AppImage**: ele se atualiza sem pedir senha. O `.deb` pede a senha
+do computador a cada atualização.
+
+O número da versão é o `<maior>.<menor>` do `tauri.conf.json` mais o número da execução do workflow.
+
 Testes do núcleo (incluem um teste de ponta a ponta com git real e um Claude
 simulado):
 

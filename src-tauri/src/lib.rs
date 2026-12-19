@@ -19,6 +19,7 @@ pub mod scheduler;
 pub mod settings;
 pub mod state;
 pub mod tray;
+pub mod updater;
 pub mod verify;
 
 use std::sync::{Arc, RwLock};
@@ -48,6 +49,7 @@ pub fn run() {
         )
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![MINIMIZED_ARG])))
         .setup(|app| {
@@ -84,6 +86,7 @@ pub fn run() {
             tray::refresh(&handle, &db);
             queue.start();
             scheduler::start(state);
+            updater::start(&handle);
 
             let minimized = std::env::args().any(|a| a == MINIMIZED_ARG);
             if !minimized {
@@ -121,7 +124,10 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("erro ao iniciar o Lanterneiro")
-        .run(|_app, event| {
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                updater::install_on_exit(app);
+            }
             // Sem janelas visíveis o app continua vivo na bandeja; só sai pelo menu "Sair".
             if let RunEvent::ExitRequested { api, code, .. } = event {
                 if code.is_none() {

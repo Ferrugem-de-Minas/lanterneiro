@@ -1,0 +1,100 @@
+# Todo push na master testa, compila, assina e publica uma versão nova. Os apps
+# instalados consultam o latest.json da última release e se atualizam sozinhos.
+# A versão é <maior>.<menor> do tauri.conf.json + o número desta execução.
+name: ci
+
+on:
+  push:
+    branches: [master]
+    paths-ignore: ["**.md", "docs/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Um push mais novo cancela o anterior, que já nasceria desatualizado.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: npm run build
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+
+  build:
+    if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch
+    # 22.04: o AppImage precisa de uma glibc antiga para rodar em mais distros.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: Versão desta execução
+        run: |
+          node -e '
+            const [major, minor] = require("./src-tauri/tauri.conf.json").version.split(".");
+            const version = `${major}.${minor}.${process.env.GITHUB_RUN_NUMBER}`;
+            require("fs").writeFileSync("ci.conf.json", JSON.stringify({ version, bundle: { createUpdaterArtifacts: true } }));
+          '
+      - name: Compilar e assinar
+        run: npx tauri build --ci --config ci.conf.json --bundles appimage,deb
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      - name: Juntar os instaladores
+        run: |
+          mkdir out
+          cp src-tauri/target/release/bundle/appimage/*.AppImage* src-tauri/target/release/bundle/deb/*.deb* out/
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instaladores
+          path: out/*
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: [test, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: instaladores
+          path: out
+      # Fica em rascunho até ter tudo, para nenhum app ver uma release pela metade.
+      - name: Publicar
+        run: |
+          version=$(node -p 'const [a, b] = require("./src-tauri/tauri.conf.json").version.split("."); `${a}.${b}.${process.env.GITHUB_RUN_NUMBER}`')
+          tag="v$version"
+          node .github/scripts/latest-json.mjs out "$version" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$tag"
+          rm out/*.sig
+          gh release create "$tag" out/* --draft --target "$GITHUB_SHA" --title "Lanterneiro $version" --notes "$(git log -1 --format=%B)"
+          gh release edit "$tag" --draft=false --latest
