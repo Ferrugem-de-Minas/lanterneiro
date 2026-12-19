@@ -1,0 +1,132 @@
+//! Repo Maintainer: núcleo em Rust do app Tauri.
+
+pub mod audit;
+pub mod claude;
+pub mod commands;
+pub mod db;
+pub mod env_check;
+pub mod env_path;
+pub mod events;
+pub mod git;
+pub mod models;
+pub mod notify;
+pub mod pipeline;
+pub mod process;
+pub mod prompts;
+pub mod providers;
+pub mod queue;
+pub mod scheduler;
+pub mod settings;
+pub mod state;
+pub mod tray;
+pub mod verify;
+
+use std::sync::{Arc, RwLock};
+
+use tauri::{Manager, RunEvent, WindowEvent};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+
+use crate::db::Db;
+use crate::events::Events;
+use crate::queue::Queue;
+use crate::state::{AppState, Paths};
+
+/// Argumento passado pelo início automático: abre direto na bandeja.
+pub const MINIMIZED_ARG: &str = "--minimized";
+
+pub fn run() {
+    tauri::Builder::default()
+        // Precisa ser o primeiro plugin: uma segunda instância só foca a janela
+        // (dois agendadores no mesmo banco duplicariam os jobs).
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_main(app)))
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                .level(log::LevelFilter::Info)
+                .target(tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::LogDir { file_name: None }))
+                .target(tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Stdout))
+                .build(),
+        )
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![MINIMIZED_ARG])))
+        .setup(|app| {
+            let handle = app.handle().clone();
+            let data_dir = app.path().app_data_dir()?;
+            let worktrees_dir = data_dir.join("worktrees");
+            std::fs::create_dir_all(&worktrees_dir)?;
+
+            let db = Db::open(&data_dir.join("maintainer.db"))?;
+            let mut settings = db.load_settings()?;
+            env_path::fix_path(settings.extra_path.as_deref());
+
+            let recovered = db.recover_interrupted()?;
+            if recovered > 0 {
+                log::info!("{recovered} job(s) interrompido(s) recuperado(s)");
+            }
+
+            // Primeira execução: liga o início automático com o sistema.
+            if !settings.autostart_initialized {
+                if let Err(e) = handle.autolaunch().enable() {
+                    log::warn!("não foi possível ativar o início automático: {e}");
+                }
+                settings.autostart_initialized = true;
+                db.save_settings(&settings)?;
+            }
+
+            let events = Events::new(handle.clone());
+            let shared = Arc::new(RwLock::new(settings.clone()));
+            let queue = Queue::new(db.clone(), events.clone(), shared.clone(), worktrees_dir.clone());
+            let state = AppState { db: db.clone(), events, settings: shared, queue: queue.clone(), paths: Paths { data_dir, worktrees_dir } };
+            app.manage(state.clone());
+
+            tray::create(&handle, settings.paused)?;
+            tray::refresh(&handle, &db);
+            queue.start();
+            scheduler::start(state);
+
+            let minimized = std::env::args().any(|a| a == MINIMIZED_ARG);
+            if !minimized {
+                tray::show_main(&handle);
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Fechar a janela só esconde: o agendador continua na bandeja.
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::list_repos,
+            commands::add_repo,
+            commands::update_repo,
+            commands::remove_repo,
+            commands::scan_repo,
+            commands::scan_all,
+            commands::create_request,
+            commands::list_jobs,
+            commands::get_job,
+            commands::get_job_logs,
+            commands::cancel_job,
+            commands::retry_job,
+            commands::delete_job,
+            commands::get_settings,
+            commands::save_settings,
+            commands::get_autostart,
+            commands::set_autostart,
+            commands::check_environment,
+            commands::app_info,
+        ])
+        .build(tauri::generate_context!())
+        .expect("erro ao iniciar o Repo Maintainer")
+        .run(|_app, event| {
+            // Sem janelas visíveis o app continua vivo na bandeja; só sai pelo menu "Sair".
+            if let RunEvent::ExitRequested { api, code, .. } = event {
+                if code.is_none() {
+                    api.prevent_exit();
+                }
+            }
+        });
+}

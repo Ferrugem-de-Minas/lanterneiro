@@ -1,0 +1,309 @@
+//! Operações git. O app nunca mexe no checkout de trabalho do usuário: cada
+//! job roda num `git worktree` próprio criado a partir de `origin/<padrão>`.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{bail, Context, Result};
+
+use crate::events::JobCtx;
+use crate::models::Provider;
+use crate::process::{self, CmdSpec};
+
+/// Branches que o app jamais usa como destino de push.
+const PROTECTED: &[&str] = &["main", "master", "develop", "development", "dev", "trunk", "production", "prod", "staging", "release"];
+
+/// Pastas que nunca devem entrar num commit automático.
+const EXCLUDED_PATHSPECS: &[&str] = &[
+    ":(glob,exclude)**/node_modules/**",
+    ":(glob,exclude)**/.venv/**",
+    ":(glob,exclude)**/venv/**",
+    ":(glob,exclude)**/__pycache__/**",
+    ":(glob,exclude)**/.pytest_cache/**",
+    ":(glob,exclude)**/target/debug/**",
+    ":(glob,exclude)**/target/release/**",
+    ":(glob,exclude)**/.DS_Store",
+];
+
+fn spec(cwd: &Path, args: &[&str]) -> CmdSpec {
+    CmdSpec::new("git", cwd)
+        .args(args.iter().copied())
+        .timeout(Duration::from_secs(10 * 60))
+        .quiet()
+}
+
+/// Roda git e devolve o stdout sem espaços nas pontas.
+pub async fn git(ctx: Option<&JobCtx>, cwd: &Path, args: &[&str]) -> Result<String> {
+    let out = process::run_ok(ctx, spec(cwd, args)).await?;
+    Ok(out.stdout.trim().to_string())
+}
+
+/// Como `git`, mas devolve `None` em vez de erro quando o comando falha.
+async fn git_opt(cwd: &Path, args: &[&str]) -> Option<String> {
+    let out = process::run(None, spec(cwd, args).silent()).await.ok()?;
+    out.success().then(|| out.stdout.trim().to_string())
+}
+
+#[derive(Debug, Clone)]
+pub struct RepoInfo {
+    pub toplevel: PathBuf,
+    pub name: String,
+    pub remote_url: Option<String>,
+    pub provider: Provider,
+    pub default_branch: Option<String>,
+}
+
+/// Valida um diretório e coleta dados para o cadastro.
+pub async fn inspect(path: &Path) -> Result<RepoInfo> {
+    if !path.is_dir() {
+        bail!("{} não é um diretório", path.display());
+    }
+    let top = git_opt(path, &["rev-parse", "--show-toplevel"])
+        .await
+        .with_context(|| format!("{} não é um repositório git", path.display()))?;
+    let toplevel = PathBuf::from(&top);
+    let remote_url = git_opt(&toplevel, &["remote", "get-url", "origin"]).await;
+    let provider = remote_url.as_deref().map(detect_provider).unwrap_or(Provider::Unknown);
+    let default_branch = if remote_url.is_some() { detect_default_branch(&toplevel).await } else { None };
+    let name = toplevel
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| top.clone());
+    Ok(RepoInfo { toplevel, name, remote_url, provider, default_branch })
+}
+
+pub fn detect_provider(url: &str) -> Provider {
+    let host = remote_host(url).unwrap_or_default().to_lowercase();
+    if host == "github.com" || host.ends_with(".github.com") || host.contains("github") {
+        Provider::Github
+    } else if host.contains("gitlab") {
+        Provider::Gitlab
+    } else {
+        Provider::Unknown
+    }
+}
+
+/// Extrai o host de `https://host/…`, `ssh://git@host:22/…` ou `git@host:org/repo`.
+pub fn remote_host(url: &str) -> Option<String> {
+    let url = url.trim();
+    if let Some(rest) = url.split_once("://").map(|(_, r)| r) {
+        let authority = rest.split('/').next()?;
+        let host = authority.rsplit('@').next()?;
+        return Some(host.split(':').next()?.to_string());
+    }
+    // Sintaxe scp: [user@]host:path
+    let (left, _) = url.split_once(':')?;
+    Some(left.rsplit('@').next()?.to_string())
+}
+
+pub async fn detect_default_branch(repo: &Path) -> Option<String> {
+    if let Some(s) = git_opt(repo, &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]).await {
+        if let Some(b) = s.strip_prefix("origin/") {
+            return Some(b.to_string());
+        }
+    }
+    let out = git_opt(repo, &["ls-remote", "--symref", "origin", "HEAD"]).await?;
+    parse_ls_remote_symref(&out)
+}
+
+fn parse_ls_remote_symref(out: &str) -> Option<String> {
+    out.lines()
+        .find_map(|l| l.strip_prefix("ref: refs/heads/"))
+        .and_then(|rest| rest.split_whitespace().next())
+        .map(String::from)
+}
+
+/// Garante que só empurramos branches criadas pelo app.
+pub fn assert_safe_branch(branch: &str, default_branch: &str, prefix: &str) -> Result<()> {
+    let b = branch.trim();
+    if b.is_empty() || b != branch {
+        bail!("nome de branch inválido");
+    }
+    if b == default_branch {
+        bail!("recusado: push para a branch padrão `{default_branch}`");
+    }
+    if PROTECTED.contains(&b) || b.starts_with("release/") {
+        bail!("recusado: `{b}` é uma branch protegida");
+    }
+    if !b.starts_with(prefix) {
+        bail!("recusado: `{b}` não usa o prefixo do app `{prefix}`");
+    }
+    if b.contains("..") || b.contains(' ') || b.starts_with('-') || b.ends_with(".lock") {
+        bail!("nome de branch inválido: `{b}`");
+    }
+    Ok(())
+}
+
+/// Transforma um título em trecho seguro para nome de branch.
+pub fn slugify(s: &str, max: usize) -> String {
+    let mut out = String::new();
+    let mut dash = false;
+    for c in s.chars() {
+        let c = fold_accent(c);
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+            dash = false;
+        } else if !dash && !out.is_empty() {
+            out.push('-');
+            dash = true;
+        }
+        if out.len() >= max {
+            break;
+        }
+    }
+    let out = out.trim_matches('-').to_string();
+    if out.is_empty() { "pedido".into() } else { out }
+}
+
+fn fold_accent(c: char) -> char {
+    match c {
+        'á' | 'à' | 'â' | 'ã' | 'ä' | 'Á' | 'À' | 'Â' | 'Ã' => 'a',
+        'é' | 'ê' | 'è' | 'É' | 'Ê' => 'e',
+        'í' | 'ì' | 'Í' => 'i',
+        'ó' | 'ô' | 'õ' | 'ò' | 'Ó' | 'Ô' | 'Õ' => 'o',
+        'ú' | 'ù' | 'ü' | 'Ú' => 'u',
+        'ç' | 'Ç' => 'c',
+        other => other,
+    }
+}
+
+/// Cria o worktree isolado do job a partir de `origin/<base>`.
+pub async fn prepare_worktree(ctx: &JobCtx, repo: &Path, worktree: &Path, branch: &str, base: &str) -> Result<()> {
+    git(Some(ctx), repo, &["fetch", "origin", "--prune"]).await.context("git fetch")?;
+    // Sobras de uma execução interrompida.
+    if worktree.exists() {
+        let wt = worktree.to_string_lossy();
+        let _ = git(Some(ctx), repo, &["worktree", "remove", "--force", &wt]).await;
+        let _ = std::fs::remove_dir_all(worktree);
+    }
+    let _ = git(Some(ctx), repo, &["worktree", "prune"]).await;
+    if git_opt(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).await.is_some() {
+        git(Some(ctx), repo, &["branch", "-D", branch]).await?;
+    }
+    if let Some(parent) = worktree.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let wt = worktree.to_string_lossy();
+    let start = format!("origin/{base}");
+    git(Some(ctx), repo, &["worktree", "add", "--no-track", "-b", branch, &wt, &start])
+        .await
+        .context("criando worktree")?;
+    Ok(())
+}
+
+/// Remove o worktree e a branch local (a branch remota e o PR continuam).
+pub async fn remove_worktree(ctx: Option<&JobCtx>, repo: &Path, worktree: &Path, branch: Option<&str>) {
+    let wt = worktree.to_string_lossy().into_owned();
+    if git(ctx, repo, &["worktree", "remove", "--force", &wt]).await.is_err() {
+        let _ = std::fs::remove_dir_all(worktree);
+        let _ = git(ctx, repo, &["worktree", "prune"]).await;
+    }
+    if let Some(b) = branch {
+        let _ = git(ctx, repo, &["branch", "-D", b]).await;
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ChangeSet {
+    pub files: Vec<String>,
+    pub commits_ahead: u32,
+}
+
+impl ChangeSet {
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty() && self.commits_ahead == 0
+    }
+}
+
+/// Arquivos alterados no worktree (ignorando pastas de dependências) e
+/// commits que o Claude eventualmente tenha feito por conta própria.
+pub async fn changes(ctx: &JobCtx, worktree: &Path, base: &str) -> Result<ChangeSet> {
+    let mut args = vec!["status", "--porcelain", "--untracked-files=all", "--", "."];
+    args.extend(EXCLUDED_PATHSPECS.iter().copied());
+    let status = git(Some(ctx), worktree, &args).await?;
+    let files = status
+        .lines()
+        .filter(|l| l.len() > 3)
+        .map(|l| l[3..].trim_matches('"').to_string())
+        .collect();
+    let range = format!("origin/{base}..HEAD");
+    let ahead = git(Some(ctx), worktree, &["rev-list", "--count", &range]).await.unwrap_or_default();
+    Ok(ChangeSet { files, commits_ahead: ahead.parse().unwrap_or(0) })
+}
+
+pub async fn current_branch(worktree: &Path) -> Option<String> {
+    git_opt(worktree, &["rev-parse", "--abbrev-ref", "HEAD"]).await
+}
+
+pub async fn commit_all(ctx: &JobCtx, worktree: &Path, message: &str) -> Result<()> {
+    let mut args = vec!["add", "-A", "--", "."];
+    args.extend(EXCLUDED_PATHSPECS.iter().copied());
+    git(Some(ctx), worktree, &args).await?;
+    let staged = git(Some(ctx), worktree, &["diff", "--cached", "--name-only"]).await?;
+    if staged.trim().is_empty() {
+        return Ok(()); // Só havia commits do próprio Claude.
+    }
+    // Mensagem via arquivo temporário: preserva quebras de linha em qualquer SO.
+    let msg_file = std::env::temp_dir().join(format!("repo-maintainer-commit-{}.txt", ctx.job_id));
+    std::fs::write(&msg_file, message)?;
+    let res = git(Some(ctx), worktree, &["commit", "-F", &msg_file.to_string_lossy()]).await;
+    let _ = std::fs::remove_file(&msg_file);
+    res.context("git commit (verifique user.name/user.email no git config)")?;
+    Ok(())
+}
+
+pub async fn push_branch(ctx: &JobCtx, worktree: &Path, branch: &str, default_branch: &str, prefix: &str) -> Result<()> {
+    assert_safe_branch(branch, default_branch, prefix)?;
+    let head = current_branch(worktree).await.unwrap_or_default();
+    if head != branch {
+        bail!("o worktree está em `{head}`, esperado `{branch}`; push abortado");
+    }
+    // Refspec explícito: o destino é sempre a branch do job, nunca outra.
+    let refspec = format!("HEAD:refs/heads/{branch}");
+    git(Some(ctx), worktree, &["push", "--set-upstream", "origin", &refspec]).await.context("git push")?;
+    Ok(())
+}
+
+pub async fn diff_stat(worktree: &Path, base: &str) -> String {
+    git_opt(worktree, &["diff", "--stat", &format!("origin/{base}...HEAD")]).await.unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hosts_and_providers() {
+        assert_eq!(remote_host("git@github.com:org/repo.git").as_deref(), Some("github.com"));
+        assert_eq!(remote_host("https://gitlab.example.com/a/b.git").as_deref(), Some("gitlab.example.com"));
+        assert_eq!(remote_host("ssh://git@gitlab.com:2222/a/b.git").as_deref(), Some("gitlab.com"));
+        assert_eq!(remote_host("https://user:tok@github.com/a/b").as_deref(), Some("github.com"));
+        assert_eq!(detect_provider("git@github.com:o/r.git"), Provider::Github);
+        assert_eq!(detect_provider("https://gitlab.empresa.com.br/o/r.git"), Provider::Gitlab);
+        assert_eq!(detect_provider("https://bitbucket.org/o/r.git"), Provider::Unknown);
+    }
+
+    #[test]
+    fn safe_branch_rules() {
+        let p = "ai-maintainer/";
+        assert!(assert_safe_branch("ai-maintainer/security-20261219-1", "main", p).is_ok());
+        assert!(assert_safe_branch("main", "main", p).is_err());
+        assert!(assert_safe_branch("master", "main", p).is_err());
+        assert!(assert_safe_branch("feature/x", "main", p).is_err());
+        assert!(assert_safe_branch("ai-maintainer/../main", "main", p).is_err());
+        assert!(assert_safe_branch("", "main", p).is_err());
+    }
+
+    #[test]
+    fn slug() {
+        assert_eq!(slugify("Exportar relatório em PDF!", 40), "exportar-relatorio-em-pdf");
+        assert_eq!(slugify("???", 40), "pedido");
+        assert!(slugify(&"a".repeat(100), 30).len() <= 30);
+    }
+
+    #[test]
+    fn symref_parse() {
+        let out = "ref: refs/heads/main\tHEAD\n4b825dc642cb6eb9a060e54bf8d69288fbee4904\tHEAD\n";
+        assert_eq!(parse_ls_remote_symref(out).as_deref(), Some("main"));
+    }
+}
