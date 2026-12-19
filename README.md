@@ -1,4 +1,9 @@
-# Repo Maintainer
+# Lanterneiro
+
+> Tira a ferrugem dos seus repositórios.
+
+Em Minas, lanterneiro é quem conserta a lataria do carro e tira a ferrugem. Aqui,
+ele faz isso com as dependências vulneráveis dos seus projetos.
 
 App desktop (Tauri 2 + Rust + React) que mantém seus repositórios git com o
 Claude, usando a **sua assinatura** por meio do Claude Code CLI.

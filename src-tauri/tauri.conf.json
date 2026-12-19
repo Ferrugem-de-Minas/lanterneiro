@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Repo Maintainer",
+  "productName": "Lanterneiro",
   "version": "0.1.0",
   "identifier": "dev.albert.repo-maintainer",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Repo Maintainer",
+        "title": "Lanterneiro",
         "width": 1180,
         "height": 780,
         "minWidth": 900,

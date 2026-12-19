@@ -30,7 +30,7 @@ pub struct NotFixed {
 /// Regras comuns anexadas ao system prompt do Claude Code.
 pub fn system_append(settings: &Settings) -> String {
     format!(
-        "You are running unattended inside an isolated git worktree managed by the Repo Maintainer desktop app. \
+        "You are running unattended inside an isolated git worktree managed by the Lanterneiro desktop app. \
          Nobody will answer questions during this session: make reasonable decisions and record assumptions. \
          Never commit, push, create or switch branches, or talk to the git host: the app does that after its own checks. \
          Keep changes minimal and focused on the task; do not reformat unrelated code or edit CI configuration unless the task requires it. \
@@ -215,7 +215,7 @@ pub fn pr_body(c: &PrContext) -> String {
         s.push_str(&format!("\n<details><summary>Arquivos alterados</summary>\n\n```\n{}\n```\n</details>\n", c.diff_stat.trim()));
     }
     s.push_str(&format!(
-        "\n---\n_{} aberto automaticamente pelo Repo Maintainer com Claude Code. Revise e faça o merge manualmente; o app nunca faz merge sozinho._\n",
+        "\n---\n_{} aberto automaticamente pelo Lanterneiro com Claude Code. Revise e faça o merge manualmente; o app nunca faz merge sozinho._\n",
         c.kind.label_pt()
     ));
     s

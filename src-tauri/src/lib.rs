@@ -1,4 +1,4 @@
-//! Repo Maintainer: núcleo em Rust do app Tauri.
+//! Lanterneiro: núcleo em Rust do app Tauri.
 
 pub mod audit;
 pub mod claude;
@@ -120,7 +120,7 @@ pub fn run() {
             commands::app_info,
         ])
         .build(tauri::generate_context!())
-        .expect("erro ao iniciar o Repo Maintainer")
+        .expect("erro ao iniciar o Lanterneiro")
         .run(|_app, event| {
             // Sem janelas visíveis o app continua vivo na bandeja; só sai pelo menu "Sair".
             if let RunEvent::ExitRequested { api, code, .. } = event {

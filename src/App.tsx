@@ -45,7 +45,7 @@ export default function App() {
       <aside className="sidebar">
         <div className="brand">
           <img src="/icon.png" alt="" width={28} height={28} />
-          <span>Repo Maintainer</span>
+          <span>Lanterneiro</span>
         </div>
         <nav>
           <button className={is("repos", "repo") ? "nav active" : "nav"} onClick={() => nav({ view: "repos" })}>

@@ -279,7 +279,7 @@ async fn finalize(
     let title = crate::events::truncate(report.pr_title.trim().lines().next().unwrap_or("chore: manutenção"), 120);
 
     ctx.stage("commit");
-    let message = format!("{title}\n\nGerado automaticamente pelo Repo Maintainer com Claude Code.\nJob #{}", w.job.id);
+    let message = format!("{title}\n\nGerado automaticamente pelo Lanterneiro com Claude Code.\nJob #{}", w.job.id);
     git::commit_all(ctx, &w.wt, &message).await?;
 
     ctx.stage("push");

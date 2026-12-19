@@ -1,4 +1,4 @@
-# Arquitetura do Repo Maintainer
+# Arquitetura do Lanterneiro
 
 App desktop (Tauri 2) que mantém vários repositórios git com ajuda do Claude:
 varre dependências uma vez por semana, corrige vulnerabilidades, atende

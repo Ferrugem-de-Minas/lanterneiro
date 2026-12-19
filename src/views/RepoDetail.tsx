@@ -134,7 +134,7 @@ function RepoSettings({ repo, nav }: { repo: RepoView; nav: Navigate }) {
     api.updateRepo(repo.id, patch).then(() => toast(msg, "good")).catch((e) => toast(errorText(e), "bad"));
 
   async function remove() {
-    const ok = await ask(`Remover ${repo.name} do Repo Maintainer? A pasta e o repositório não são apagados.`, { title: "Remover repositório", kind: "warning" });
+    const ok = await ask(`Remover ${repo.name} do Lanterneiro? A pasta e o repositório não são apagados.`, { title: "Remover repositório", kind: "warning" });
     if (!ok) return;
     try {
       await api.removeRepo(repo.id);

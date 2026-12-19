@@ -38,7 +38,7 @@ pub async fn create_pr(ctx: &JobCtx, provider: Provider, worktree: &Path, req: P
     let timeout = Duration::from_secs(120);
     match provider {
         Provider::Github => {
-            let body_file = std::env::temp_dir().join(format!("repo-maintainer-pr-{}.md", ctx.job_id));
+            let body_file = std::env::temp_dir().join(format!("lanterneiro-pr-{}.md", ctx.job_id));
             std::fs::write(&body_file, req.body)?;
             let mut spec = CmdSpec::new("gh", worktree)
                 .args(["pr", "create", "--base", req.base, "--head", req.head, "--title", req.title])

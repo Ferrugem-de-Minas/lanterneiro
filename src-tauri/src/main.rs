@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    repo_maintainer_lib::run()
+    lanterneiro_lib::run()
 }

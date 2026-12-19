@@ -1,12 +1,12 @@
 [package]
-name = "repo-maintainer"
+name = "lanterneiro"
 version = "0.1.0"
 description = "Manutenção automática de repositórios git com Claude"
 authors = ["Albert"]
 edition = "2021"
 
 [lib]
-name = "repo_maintainer_lib"
+name = "lanterneiro_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

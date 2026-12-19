@@ -19,7 +19,7 @@ pub fn show_main(app: &AppHandle) {
 }
 
 pub fn create(app: &AppHandle, paused: bool) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, "open", "Abrir Repo Maintainer", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", "Abrir Lanterneiro", true, None::<&str>)?;
     let scan = MenuItem::with_id(app, "scan_all", "Escanear todos agora", true, None::<&str>)?;
     let pause = CheckMenuItem::with_id(app, "pause", "Pausar varreduras automáticas", true, paused, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
@@ -27,7 +27,7 @@ pub fn create(app: &AppHandle, paused: bool) -> tauri::Result<()> {
     let menu = Menu::with_items(app, &[&open, &scan, &pause, &sep, &quit])?;
 
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
-        .tooltip("Repo Maintainer")
+        .tooltip("Lanterneiro")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id().as_ref() {
@@ -81,9 +81,9 @@ pub fn refresh(app: &AppHandle, db: &Db) {
     let open = db.count_with_status(JobStatus::PrOpen).unwrap_or(0);
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         let tip = match open {
-            0 => "Repo Maintainer".to_string(),
-            1 => "Repo Maintainer — 1 PR aguardando revisão".to_string(),
-            n => format!("Repo Maintainer — {n} PRs aguardando revisão"),
+            0 => "Lanterneiro".to_string(),
+            1 => "Lanterneiro — 1 PR aguardando revisão".to_string(),
+            n => format!("Lanterneiro — {n} PRs aguardando revisão"),
         };
         let _ = tray.set_tooltip(Some(tip));
     }
