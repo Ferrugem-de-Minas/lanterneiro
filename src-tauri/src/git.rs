@@ -270,11 +270,10 @@ pub async fn commit_all(ctx: &JobCtx, worktree: &Path, message: &str) -> Result<
     if staged.trim().is_empty() {
         return Ok(()); // Só havia commits do próprio Claude.
     }
-    // Mensagem via arquivo temporário: preserva quebras de linha em qualquer SO.
-    let msg_file = std::env::temp_dir().join(format!("lanterneiro-commit-{}.txt", ctx.job_id));
-    std::fs::write(&msg_file, message)?;
-    let res = git(Some(ctx), worktree, &["commit", "-F", &msg_file.to_string_lossy()]).await;
-    let _ = std::fs::remove_file(&msg_file);
+    // Mensagem pela entrada padrão: preserva quebras de linha em qualquer SO.
+    let mut commit = spec(worktree, &["commit", "-F", "-"]);
+    commit.stdin = Some(message.to_string());
+    let res = process::run_ok(Some(ctx), commit).await;
     res.context("git commit (verifique user.name/user.email no git config)")?;
     Ok(())
 }
