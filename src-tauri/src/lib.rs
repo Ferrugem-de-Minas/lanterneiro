@@ -133,6 +133,7 @@ pub fn run() {
             commands::create_request,
             commands::save_attachment,
             commands::read_attachment,
+            commands::paste_image,
             commands::read_image,
             commands::get_messages,
             commands::send_message,

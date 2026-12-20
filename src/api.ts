@@ -58,6 +58,7 @@ export const api = {
     invoke<void>("set_repo_icon", file ? new Uint8Array(await file.arrayBuffer()) : new Uint8Array(0), { headers: { repo: String(id) } }),
   findRepoIcon: (id: number) => invoke<void>("set_repo_icon", new Uint8Array(0), { headers: { repo: String(id), detect: "1" } }),
   saveAttachment: async (file: Blob) => invoke<string>("save_attachment", new Uint8Array(await file.arrayBuffer())),
+  pasteImage: () => invoke<string | null>("paste_image"),
   readAttachment: (path: string) => invoke<ArrayBuffer>("read_attachment", { path }),
   /** Imagem do computador, pelo caminho: é assim que o terminal anexa. */
   readImage: (path: string) => invoke<ArrayBuffer>("read_image", { path }),
