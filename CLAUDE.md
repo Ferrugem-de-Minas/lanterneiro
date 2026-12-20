@@ -17,6 +17,13 @@ If `README.md` is still in Portuguese, don't mix languages in it. Move the text 
 
 Don't rewrite old commits or translate existing code comments just to change their language.
 
+## Terminal tools (MCP)
+
+- Everything the app does can be asked from the terminal, through the tools in `src/mcp/`. A new action, field or setting in the app needs its tool too, described in `tools.json`; a test checks that both match.
+- Tool names, parameters, descriptions and replies to Claude are always in English, without `tr`. The confirmation window and the **Claude** panel follow the language of the interface.
+- Reading is free. What is hard to undo, reaches someone else or runs code waits for the confirmation window, which shows exactly what will happen.
+- Passwords, tokens and codes are typed in that window, and secrets in replies come as `‹hidden›`. Never send them to Claude.
+
 ## Commits and releases
 
 - Every push to `master` that changes anything other than `.md` files or `docs/` builds and publishes a new version, and installed apps update themselves to it.

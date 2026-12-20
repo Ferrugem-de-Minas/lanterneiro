@@ -1,0 +1,1027 @@
+[
+  {
+    "name": "list_projects",
+    "description": "Lists the projects, grouped by company, with open pull requests and work in progress.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "search": {
+          "type": "string",
+          "description": "Part of the name of the project or company."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "view_project",
+    "description": "Shows the settings of a project: folder, branch, test command, how it opens, instructions for Claude and security check.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Id or name of the project."
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "add_projects",
+    "description": "Adds projects by folder. Each folder must be a Git repository with an origin remote.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 100,
+          "description": "Absolute paths."
+        },
+        "company": {
+          "type": "string",
+          "description": "Company of all of them. Without it, the app suggests one."
+        },
+        "scan_now": {
+          "type": "boolean",
+          "description": "Check the vulnerabilities right away."
+        }
+      },
+      "required": [
+        "paths"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "edit_project",
+    "description": "Changes the settings of a project. Only the given ones change. Commands and files to copy wait for the user to confirm in the Lanterneiro window, because the app runs them.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Id or name of the project."
+        },
+        "name": {
+          "type": "string",
+          "description": "Name shown in the app; the folder stays as it is."
+        },
+        "company": {
+          "type": "string",
+          "description": "Groups the projects. Empty removes it."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Without it, the project gets no requests or checks."
+        },
+        "default_branch": {
+          "type": "string",
+          "description": "Where the pull requests go. Empty detects it."
+        },
+        "test_command": {
+          "type": "string",
+          "description": "Runs after each change. Empty removes it."
+        },
+        "run_command": {
+          "type": "string",
+          "description": "Opens the project to show the result. $PORT is a free port. Empty removes it."
+        },
+        "copy_files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Local files copied from the folder when opening the project, such as .env. Replaces the list."
+        },
+        "auto_screenshots": {
+          "type": "boolean",
+          "description": "Take before and after images when a request is done."
+        },
+        "instructions": {
+          "type": "string",
+          "description": "Instructions for Claude in this project. Replaces the text."
+        },
+        "weekly_scan": {
+          "type": "boolean",
+          "description": "Check the vulnerabilities of the dependencies every week."
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "remove_projects",
+    "description": "Removes projects from Lanterneiro, with their requests. The folder and the repository stay. The user confirms in the Lanterneiro window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "projects": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 100,
+          "description": "Ids or names."
+        }
+      },
+      "required": [
+        "projects"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "rename_company",
+    "description": "Renames a company in all its projects. If the new name already exists, they become one.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "company": {
+          "type": "string"
+        },
+        "new_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "company",
+        "new_name"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_project_icon",
+    "description": "Changes the icon of a project: from an image, found inside the project, or none.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Id or name of the project."
+        },
+        "file": {
+          "type": "string",
+          "description": "Absolute path of a PNG, JPEG, GIF or WebP image."
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "find",
+            "remove"
+          ],
+          "description": "Instead of the file."
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "suggest_run_command",
+    "description": "Finds out how a project opens and which local files it may need, to use in edit_project.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Id or name of the project."
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "list_issues",
+    "description": "Lists the open issues of a project on GitHub or GitLab.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Id or name of the project."
+        },
+        "issue": {
+          "type": "integer",
+          "description": "Number of one issue, to read all of its text."
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "create_request",
+    "description": "Asks for a new feature or a bug fix. Claude works on a separate copy of the project and opens a pull request. The user confirms in the Lanterneiro window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Id or name of the project."
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "feature",
+            "bugfix"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "description": "What the project should do, or what is wrong, how it happens and what was expected."
+        },
+        "title": {
+          "type": "string",
+          "description": "Without it, it comes from the beginning of the text."
+        },
+        "plan_first": {
+          "type": "boolean",
+          "description": "Claude shows a plan and changes nothing until the user approves it."
+        },
+        "issue": {
+          "type": "integer",
+          "description": "Number of the issue this request solves."
+        },
+        "images": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 10,
+          "description": "Absolute paths of PNG, JPEG, GIF or WebP images, such as a screenshot of the bug."
+        }
+      },
+      "required": [
+        "project",
+        "kind",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "list_requests",
+    "description": "Lists the requests and security checks, newest first.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Id or name."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "queued",
+            "running",
+            "waiting_user",
+            "clean",
+            "pr_open",
+            "pushed",
+            "merged",
+            "closed",
+            "no_changes",
+            "failed",
+            "cancelled"
+          ],
+          "description": "waiting_user needs an answer, and pr_open needs a review."
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "feature",
+            "bugfix",
+            "vuln_scan"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "(50 by default)."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "view_request",
+    "description": "Shows a request: status, conversation, plan, questions from Claude, tests, vulnerabilities and images of the result.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "type": "integer",
+          "description": "Id of the request."
+        }
+      },
+      "required": [
+        "request"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "wait_for_request",
+    "description": "Waits until a request stops working or needs the user, and shows it. If the time ends first, call it again.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "type": "integer",
+          "description": "Id of the request."
+        },
+        "seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 240,
+          "description": "(120 by default)."
+        }
+      },
+      "required": [
+        "request"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "view_progress",
+    "description": "Shows what Claude is doing in a request: the task list and the latest lines of the log.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "type": "integer",
+          "description": "Id of the request."
+        },
+        "lines": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2000,
+          "description": "(60 by default)."
+        },
+        "search": {
+          "type": "string",
+          "description": "Only the lines with this text."
+        }
+      },
+      "required": [
+        "request"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "view_changes",
+    "description": "Shows the code changes of a request as a diff, live while it works.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "type": "integer",
+          "description": "Id of the request."
+        },
+        "file": {
+          "type": "string",
+          "description": "Only this file."
+        },
+        "only_names": {
+          "type": "boolean",
+          "description": "Only the list of files."
+        }
+      },
+      "required": [
+        "request"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "send_message",
+    "description": "Writes in the conversation of a request: answers a question, asks for an adjustment or continues a finished request. The user confirms in the Lanterneiro window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "type": "integer",
+          "description": "Id of the request."
+        },
+        "text": {
+          "type": "string"
+        },
+        "images": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 10,
+          "description": "Absolute paths of PNG, JPEG, GIF or WebP images, such as a screenshot of the bug."
+        }
+      },
+      "required": [
+        "request",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "approve_plan",
+    "description": "Approves the plan of a request, and Claude starts to work. The user confirms in the Lanterneiro window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "type": "integer",
+          "description": "Id of the request."
+        }
+      },
+      "required": [
+        "request"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "stop_request",
+    "description": "Stops a request that is queued or running, or closes one that waits for an answer.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "type": "integer",
+          "description": "Id of the request."
+        }
+      },
+      "required": [
+        "request"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "retry_request",
+    "description": "Tries again a request that failed or was stopped, or repeats a security check.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "type": "integer",
+          "description": "Id of the request."
+        }
+      },
+      "required": [
+        "request"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "delete_requests",
+    "description": "Deletes requests and their conversations from Lanterneiro. The pull request and the branch stay on the server. The user confirms in the Lanterneiro window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "requests": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "minItems": 1,
+          "maxItems": 100,
+          "description": "Ids."
+        }
+      },
+      "required": [
+        "requests"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "view_pull_request",
+    "description": "Shows the pull request of a request on the server: checks, conflicts, comments and what is missing to approve it.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "type": "integer",
+          "description": "Id of the request."
+        }
+      },
+      "required": [
+        "request"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "merge_request",
+    "description": "Approves the pull request of a request and merges it into the default branch, which may also publish the project. The user confirms in the Lanterneiro window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "type": "integer",
+          "description": "Id of the request."
+        }
+      },
+      "required": [
+        "request"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "resolve_comments",
+    "description": "Asks Claude to resolve the review comments made on the pull request. The user confirms in the Lanterneiro window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "type": "integer",
+          "description": "Id of the request."
+        },
+        "comments": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Ids of the comments, from view_pull_request. Without it, all the new ones."
+        }
+      },
+      "required": [
+        "request"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "resolve_conflicts",
+    "description": "Asks Claude to resolve the conflicts of the pull request with the default branch.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "type": "integer",
+          "description": "Id of the request."
+        }
+      },
+      "required": [
+        "request"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "open_result",
+    "description": "Opens the project of a request in a window, to see it working, and returns its address. The first time, it installs the dependencies.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "type": "integer",
+          "description": "Id of the request."
+        },
+        "version": {
+          "type": "string",
+          "enum": [
+            "after",
+            "before"
+          ],
+          "description": "With the change (default) or without it."
+        },
+        "show_window": {
+          "type": "boolean",
+          "description": "(true by default). Without it, only runs the project and returns the address."
+        }
+      },
+      "required": [
+        "request"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "close_result",
+    "description": "Stops a version opened by open_result.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "type": "integer",
+          "description": "Id of the request."
+        },
+        "version": {
+          "type": "string",
+          "enum": [
+            "after",
+            "before"
+          ],
+          "description": "(after by default)."
+        }
+      },
+      "required": [
+        "request"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "take_screenshots",
+    "description": "Takes the before and after images of a request. It opens the project twice and may take minutes: follow it with view_request.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "type": "integer",
+          "description": "Id of the request."
+        }
+      },
+      "required": [
+        "request"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "scan_dependencies",
+    "description": "Checks the vulnerabilities of the dependencies of a project, or of all the active ones, and asks Claude to fix what it finds.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Id or name. Without it, all the active projects."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "view_settings",
+    "description": "Shows the settings of the app.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "edit_settings",
+    "description": "Changes the settings of the app. Only the given ones change. The ones that choose what the app runs wait for the user to confirm in the Lanterneiro window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "open_at_login": {
+          "type": "boolean"
+        },
+        "scan_weekday": {
+          "type": "string",
+          "enum": [
+            "monday",
+            "tuesday",
+            "wednesday",
+            "thursday",
+            "friday",
+            "saturday",
+            "sunday"
+          ],
+          "description": "Day of the weekly check."
+        },
+        "scan_hour": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 23
+        },
+        "pause_scans": {
+          "type": "boolean",
+          "description": "Pauses only the weekly checks."
+        },
+        "max_concurrent_requests": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8
+        },
+        "claude_binary": {
+          "type": "string",
+          "description": "Path of the claude program. Empty looks for it."
+        },
+        "claude_model": {
+          "type": "string",
+          "description": "Empty uses the default."
+        },
+        "claude_effort": {
+          "type": "string",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "default"
+          ]
+        },
+        "claude_timeout_minutes": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 1440
+        },
+        "allow_api_key": {
+          "type": "boolean",
+          "description": "Let Claude Code use the key of the environment instead of the subscription."
+        },
+        "command_timeout_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 360,
+          "description": "For tests and other commands."
+        },
+        "max_fix_attempts": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5,
+          "description": "Extra rounds when the tests fail."
+        },
+        "min_severity": {
+          "type": "string",
+          "enum": [
+            "low",
+            "moderate",
+            "high",
+            "critical"
+          ],
+          "description": "The smallest vulnerability to fix."
+        },
+        "include_unreachable_go": {
+          "type": "boolean"
+        },
+        "branch_prefix": {
+          "type": "string"
+        },
+        "draft_on_test_failure": {
+          "type": "boolean",
+          "description": "If the tests fail, open the pull request as a draft instead of discarding it."
+        },
+        "skip_if_open_security_pr": {
+          "type": "boolean"
+        },
+        "max_changed_files": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 100000
+        },
+        "pull_request_language": {
+          "type": "string"
+        },
+        "notify_on_clean": {
+          "type": "boolean"
+        },
+        "keep_failed_copies_days": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3650
+        },
+        "extra_path": {
+          "type": "string",
+          "description": "Folders added to the PATH."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "view_status",
+    "description": "Shows the version of the app, the programs it needs and what is missing.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "open_page",
+    "description": "Shows a page in the Lanterneiro window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "page": {
+          "type": "string",
+          "enum": [
+            "home",
+            "projects",
+            "settings",
+            "project",
+            "request"
+          ]
+        },
+        "project": {
+          "type": "string",
+          "description": "Id or name, for the project page."
+        },
+        "request": {
+          "type": "integer",
+          "description": "Id, for the request page."
+        }
+      },
+      "required": [
+        "page"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "undo",
+    "description": "Undoes the last thing asked from the terminal: all consecutive changes with less than a minute between them. It covers projects, companies, icons and settings. Requests are not undone: use stop_request or delete_requests.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  }
+]

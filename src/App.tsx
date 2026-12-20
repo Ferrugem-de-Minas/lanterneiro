@@ -4,6 +4,7 @@ import { api, errorText, events } from "./api";
 import { Sidebar } from "./components/Sidebar";
 import { toast, Toasts } from "./components/ui";
 import { useJobs } from "./hooks";
+import { McpHost } from "./mcp/McpHost";
 import type { RepoView, ToolStatus } from "./types";
 import { HomeView } from "./views/Home";
 import { ProjectsView } from "./views/Projects";
@@ -51,12 +52,15 @@ export default function App() {
         newRequest();
       }
     };
+    const go = (e: Event) => nav((e as CustomEvent<Route>).detail);
     window.addEventListener("keydown", keys);
+    window.addEventListener("go", go);
     return () => {
       un.forEach((p) => p.then((f) => f()));
       window.removeEventListener("keydown", keys);
+      window.removeEventListener("go", go);
     };
-  }, [refreshRepos, newRequest]);
+  }, [refreshRepos, newRequest, nav]);
 
   async function addRepos() {
     // Abre onde está o projeto adicionado por último: os próximos costumam ser vizinhos.
@@ -94,6 +98,7 @@ export default function App() {
         {route.view === "projects" && repos && <ProjectsView repos={repos} nav={nav} />}
         {route.view === "settings" && <SettingsView />}
       </main>
+      <McpHost />
       <Toasts />
     </div>
   );

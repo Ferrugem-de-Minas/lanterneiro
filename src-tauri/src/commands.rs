@@ -225,6 +225,18 @@ pub fn read_attachment(state: State<'_, AppState>, path: String) -> CmdResult<ta
     Ok(tauri::ipc::Response::new(std::fs::read(path).map_err(err)?))
 }
 
+/// Imagem de qualquer pasta, para o terminal anexar pelo caminho.
+#[tauri::command]
+pub async fn read_image(path: PathBuf) -> CmdResult<tauri::ipc::Response> {
+    let size = std::fs::metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?.len();
+    if size > 10 * 1024 * 1024 {
+        return Err("a imagem passa de 10 MB".into());
+    }
+    let bytes = std::fs::read(&path).map_err(err)?;
+    image_type(&bytes).ok_or("só imagens PNG, JPEG, GIF ou WebP")?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 #[tauri::command]
 pub fn get_messages(state: State<'_, AppState>, id: i64) -> CmdResult<Vec<Message>> {
     state.db.messages(id).map_err(err)

@@ -1,0 +1,127 @@
+/* Pedidos do terminal: a confirmação, o botão Claude e o histórico. */
+.mcp-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #0008;
+}
+.mcp-ask {
+  width: 560px;
+  max-width: 90vw;
+  max-height: 85vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 16px 40px #0007;
+  font-size: 13.5px;
+  line-height: 1.5;
+  text-align: left;
+}
+.mcp-ask p,
+.mcp-ask ul {
+  margin: 0;
+}
+.mcp-ask ul {
+  padding: 0;
+  list-style: none;
+  max-height: 45vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.mcp-ask li {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.mcp-ask .mcp-from {
+  color: var(--muted);
+  font-size: 12px;
+}
+.mcp-ask .mcp-title {
+  font-weight: 600;
+}
+.mcp-ask .mcp-line {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.mcp-ask .mcp-error {
+  color: var(--bad);
+}
+.mcp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mcp-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+/* Igual em todos os apps, com ou sem estilo próprio para <button>. */
+.mcp-ask button {
+  flex: none;
+  min-height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.mcp-ask button:hover:not(:disabled) {
+  border-color: var(--muted);
+}
+.mcp-ask button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.mcp-ask input {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+.mcp-ask .mcp-yes:not(:disabled),
+.mcp-ask .mcp-yes:hover:not(:disabled) {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+.mcp-command {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.mcp-command code {
+  flex: 1;
+  min-width: 0;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--bg);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.mcp-entry {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 12.5px;
+}

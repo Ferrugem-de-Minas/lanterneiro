@@ -8,6 +8,7 @@ pub mod env_check;
 pub mod env_path;
 pub mod events;
 pub mod git;
+pub mod mcp;
 pub mod icons;
 pub mod models;
 pub mod notify;
@@ -93,6 +94,8 @@ pub fn run() {
             app.manage(state.clone());
             icons::fill_missing(&state);
 
+            app.manage(mcp::McpState::default());
+            mcp::start(&handle);
             tray::create(&handle, settings.paused)?;
             tray::refresh(&handle, &db);
             queue.start();
@@ -130,6 +133,7 @@ pub fn run() {
             commands::create_request,
             commands::save_attachment,
             commands::read_attachment,
+            commands::read_image,
             commands::get_messages,
             commands::send_message,
             commands::approve_plan,
@@ -160,11 +164,16 @@ pub fn run() {
             commands::set_autostart,
             commands::check_environment,
             commands::app_info,
+            mcp::mcp_command,
+            mcp::mcp_attention,
+            mcp::mcp_ready,
+            mcp::mcp_reply,
         ])
         .build(tauri::generate_context!())
         .expect("erro ao iniciar o Lanterneiro")
         .run(|app, event| {
             if let RunEvent::Exit = event {
+                mcp::stop();
                 if let Some(state) = app.try_state::<AppState>() {
                     state.previews.kill_now();
                 }

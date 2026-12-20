@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Navigate, Route } from "../App";
+import { McpButton } from "../mcp/McpPanel";
 import { byCompany, matches } from "../companies";
 import type { Job, RepoView } from "../types";
 import { Lantern } from "./Lantern";
@@ -125,6 +126,7 @@ export function Sidebar({ route, nav, repos, jobs, adding, onAdd, onNew }: {
       </nav>
       <nav className="side-foot">
         <button className="nav" onClick={onAdd} disabled={adding}><Icon name="plus" /> {adding ? "Adicionando…" : "Adicionar projeto"}</button>
+        <McpButton className="nav" />
         <button className={route.view === "settings" ? "nav active" : "nav"} onClick={() => nav({ view: "settings" })}><Icon name="gear" /> Configurações</button>
       </nav>
     </aside>

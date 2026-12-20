@@ -34,6 +34,31 @@ um projeto; isso é ligado em cada projeto, na aba **Segurança**.
 
 A arquitetura completa está em [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
+## Uso pelo terminal (MCP)
+
+Enquanto está aberto, o Lanterneiro atende pedidos do [Claude Code](https://claude.com/claude-code) do terminal. Cadastre uma vez:
+
+```bash
+claude mcp add --scope user lanterneiro -- lanterneiro mcp
+```
+
+No AppImage, troque o segundo `lanterneiro` pelo caminho do arquivo; o botão **Claude** mostra o comando pronto. Depois é
+só pedir: "peça no projeto da loja a correção do frete zerado e me avise quando o PR abrir".
+
+- Com o app fechado, as ferramentas avisam que é preciso abrir.
+- Cobre o app inteiro: projetos, empresas, ícones, pedidos, planos, conversa, acompanhamento, imagens do resultado,
+  revisão e merge do PR, issues e configurações.
+- **Espera a sua confirmação na janela do Lanterneiro:** criar pedidos, responder ao Claude que trabalha no projeto,
+  aprovar planos, juntar o PR e excluir.
+- O botão **Claude** mostra o que foi feito, com **Desfazer** para o pedido inteiro. O que você mudou depois fica
+  como você deixou. O histórico some quando o app fecha.
+- O Claude recebe o que pedir: pedidos, código e registros. Tokens e senhas viram `‹hidden›` antes; um segredo num
+  lugar comum pode passar.
+- A comunicação passa por um soquete local (`$XDG_RUNTIME_DIR/lanterneiro.sock`) que só o seu usuário acessa. Não abre
+  porta de rede.
+
+Os nomes das ferramentas e as respostas para o Claude são sempre em inglês. O código está em `src-tauri/src/mcp.rs` e `src/mcp/`; as ferramentas estão descritas em `tools.json`.
+
 ## Requisitos
 
 Essenciais:
