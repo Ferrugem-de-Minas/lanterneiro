@@ -6,6 +6,9 @@ import type { Navigate } from "../App";
 import { JobList } from "../components/JobList";
 import { Board } from "../components/Board";
 import { Composer, type Draft } from "../components/Composer";
+import { RepoIcon } from "../components/RepoIcon";
+import { IconButton } from "./Projects";
+import { byCompany, NO_COMPANY } from "../companies";
 import { Field, Toggle, toast } from "../components/ui";
 import { fmtRelative, PROVIDER_LABEL } from "../format";
 import { useJobs } from "../hooks";
@@ -27,9 +30,12 @@ export function RepoDetailView({ id, repos, nav }: { id: number; repos: RepoView
   return (
     <section>
       <header className="page-head">
-        <div>
-          <h1>{repo.name}</h1>
-          <p className="muted small">{repo.path}</p>
+        <div className="repo-head">
+          <RepoIcon repo={repo} size={46} />
+          <div>
+            <h1>{repo.name}</h1>
+            <p className="muted small">{repo.company ? `${repo.company} · ` : ""}{repo.path}</p>
+          </div>
         </div>
         <button className="btn" onClick={() => revealItemInDir(repo.path).catch((e) => toast(errorText(e), "bad"))}>Abrir pasta</button>
       </header>
@@ -41,13 +47,13 @@ export function RepoDetailView({ id, repos, nav }: { id: number; repos: RepoView
           <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "tab active" : "tab"} onClick={() => setTab(t)}>{label}</button>
         ))}
       </div>
-      {tab === "requests" && <Board jobs={jobs.filter((j) => j.status !== "clean")} nav={nav} showRepo={false} />}
+      {tab === "requests" && <Board jobs={jobs.filter((j) => j.status !== "clean")} nav={nav} />}
       {tab === "issues" && <Issues repo={repo} jobs={jobs} nav={nav} onPick={(i) => {
         setDraft({ issue: i, text: `${i.title}${i.body.trim() ? `\n\n${i.body.trim()}` : ""}`, kind: i.labels.some((l) => /enhancement|feature|melhoria/i.test(l)) ? "feature" : "bugfix" });
         window.scrollTo({ top: 0, behavior: "smooth" });
       }} />}
       {tab === "security" && <Security repo={repo} scans={scans} nav={nav} />}
-      {tab === "settings" && <RepoSettings repo={repo} nav={nav} />}
+      {tab === "settings" && <RepoSettings repo={repo} repos={repos} nav={nav} />}
     </section>
   );
 }
@@ -109,16 +115,22 @@ function Security({ repo, scans, nav }: { repo: RepoView; scans: Job[]; nav: Nav
   );
 }
 
-function RepoSettings({ repo, nav }: { repo: RepoView; nav: Navigate }) {
-  const [form, setForm] = useState({
-    name: repo.name,
-    defaultBranch: repo.defaultBranch ?? "",
-    testCommand: repo.testCommand ?? "",
-    notes: repo.notes ?? "",
-  });
+const formOf = (r: RepoView) => ({
+  name: r.name,
+  company: r.company ?? "",
+  defaultBranch: r.defaultBranch ?? "",
+  testCommand: r.testCommand ?? "",
+  runCommand: r.runCommand ?? "",
+  runFiles: r.runFiles ?? "",
+  notes: r.notes ?? "",
+});
+
+function RepoSettings({ repo, repos, nav }: { repo: RepoView; repos: RepoView[]; nav: Navigate }) {
+  const [form, setForm] = useState(formOf(repo));
+  const saved = JSON.stringify(formOf(repo));
   useEffect(() => {
-    setForm({ name: repo.name, defaultBranch: repo.defaultBranch ?? "", testCommand: repo.testCommand ?? "", notes: repo.notes ?? "" });
-  }, [repo.id, repo.name, repo.defaultBranch, repo.testCommand, repo.notes]);
+    setForm(JSON.parse(saved));
+  }, [repo.id, saved]);
 
   const save = (patch: Parameters<typeof api.updateRepo>[1], msg = "Salvo.") =>
     api.updateRepo(repo.id, patch).then(() => toast(msg, "good")).catch((e) => toast(errorText(e), "bad"));
@@ -143,6 +155,15 @@ function RepoSettings({ repo, nav }: { repo: RepoView; nav: Navigate }) {
       }}
     >
       <Toggle checked={repo.enabled} onChange={(v) => save({ enabled: v }, v ? "Projeto ativado." : "Projeto desativado.")} label="Projeto ativo" />
+      <div className="row gap icon-edit">
+        <IconButton repo={repo} size={46} />
+        <button type="button" className="btn btn-small" onClick={() => api.findRepoIcon(repo.id).catch((e) => toast(errorText(e), "bad"))}>Procurar no projeto</button>
+        {repo.icon && <button type="button" className="btn btn-small btn-ghost" onClick={() => api.setRepoIcon(repo.id).catch((e) => toast(errorText(e), "bad"))}>Tirar ícone</button>}
+      </div>
+      <Field label="Empresa" hint="Agrupa os projetos na barra lateral.">
+        <input className="input" list="empresas" value={form.company} onChange={(e) => setForm({ ...form, company: e.target.value })} />
+      </Field>
+      <datalist id="empresas">{byCompany(repos).filter((g) => g.name !== NO_COMPANY).map((g) => <option key={g.name} value={g.name} />)}</datalist>
       <Field label="Nome">
         <input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
       </Field>
@@ -152,6 +173,13 @@ function RepoSettings({ repo, nav }: { repo: RepoView; nav: Navigate }) {
       <Field label="Comando de testes" hint="O Lanterneiro roda depois de cada mudança. Se falhar, o Claude tenta corrigir; se continuar falhando, o PR sai como rascunho.">
         <input className="input mono" value={form.testCommand} onChange={(e) => setForm({ ...form, testCommand: e.target.value })} placeholder="npm ci && npm test" />
       </Field>
+      <Field label="Comando que abre o projeto" hint="Usado para ver o resultado funcionando. $PORT traz uma porta livre.">
+        <input className="input mono" value={form.runCommand} onChange={(e) => setForm({ ...form, runCommand: e.target.value })} placeholder="npm install && npm run dev" />
+      </Field>
+      <Field label="Arquivos locais para copiar ao abrir" hint="Um por linha, como .env. Não use arquivos que apontam para dados reais.">
+        <textarea className="input mono" rows={2} value={form.runFiles} onChange={(e) => setForm({ ...form, runFiles: e.target.value })} />
+      </Field>
+      <Toggle checked={repo.autoPreview} onChange={(v) => save({ autoPreview: v })} label="Tirar imagens de antes e depois quando um pedido ficar pronto" />
       <Field label="Instruções para o Claude" hint="Convenções, pastas a evitar, versões que não podem mudar…">
         <textarea className="input" rows={3} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
       </Field>

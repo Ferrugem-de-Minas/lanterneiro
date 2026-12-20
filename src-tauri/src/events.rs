@@ -11,6 +11,7 @@ use crate::models::{Job, LogLine, Message};
 pub const EV_JOB_UPDATED: &str = "job-updated";
 pub const EV_JOB_MESSAGE: &str = "job-message";
 pub const EV_JOB_LOG: &str = "job-log";
+pub const EV_PREVIEW: &str = "preview-updated";
 pub const EV_REPOS_CHANGED: &str = "repos-changed";
 
 /// Emissor opcional: `None` em testes, sem janela.

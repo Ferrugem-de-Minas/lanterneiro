@@ -94,8 +94,19 @@ INSERT INTO messages(job_id, ts, role, kind, text)
     FROM jobs WHERE kind <> 'vuln_scan';
 "#;
 
+/// Ver o resultado funcionando (como abrir o projeto e onde a mudança aparece),
+/// empresa e ícone dos projetos.
+const SCHEMA_V3: &str = r#"
+ALTER TABLE repos ADD COLUMN run_command TEXT;
+ALTER TABLE repos ADD COLUMN run_files TEXT;
+ALTER TABLE repos ADD COLUMN auto_preview INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE repos ADD COLUMN company TEXT;
+ALTER TABLE repos ADD COLUMN icon TEXT;
+ALTER TABLE jobs ADD COLUMN preview_path TEXT;
+"#;
+
 /// Migrações em ordem; o índice + 1 é a `user_version` resultante.
-const MIGRATIONS: &[&str] = &[SCHEMA_V1, SCHEMA_V2];
+const MIGRATIONS: &[&str] = &[SCHEMA_V1, SCHEMA_V2, SCHEMA_V3];
 
 #[derive(Clone)]
 pub struct Db(Arc<Mutex<Connection>>);
@@ -103,10 +114,10 @@ pub struct Db(Arc<Mutex<Connection>>);
 const JOB_COLUMNS: &str = "j.id, j.repo_id, r.name, j.kind, j.status, j.stage, j.trigger, j.title, \
      j.description, j.branch, j.worktree_path, j.pr_url, j.pr_draft, j.summary, j.error, \
      j.findings_before, j.findings_after, j.cost_usd, j.session_id, j.restarts, j.not_before, \
-     j.created_at, j.started_at, j.finished_at, j.issue_url, j.plan_first, j.base_branch";
+     j.created_at, j.started_at, j.finished_at, j.issue_url, j.plan_first, j.base_branch, j.preview_path";
 
 const REPO_COLUMNS: &str = "id, name, path, remote_url, provider, default_branch, enabled, \
-     scan_enabled, test_command, notes, last_scan_at, created_at";
+     scan_enabled, test_command, notes, last_scan_at, created_at, run_command, run_files, auto_preview, company, icon";
 
 impl Db {
     pub fn open(path: &Path) -> Result<Self> {
@@ -183,6 +194,11 @@ impl Db {
             notes: r.get(9)?,
             last_scan_at: r.get(10)?,
             created_at: r.get(11)?,
+            run_command: r.get(12)?,
+            run_files: r.get(13)?,
+            auto_preview: r.get(14)?,
+            company: r.get(15)?,
+            icon: r.get(16)?,
         })
     }
 
@@ -254,10 +270,35 @@ impl Db {
         if let Some(v) = patch.notes {
             repo.notes = clean(v);
         }
+        if let Some(v) = patch.run_command {
+            repo.run_command = clean(v);
+        }
+        if let Some(v) = patch.run_files {
+            repo.run_files = clean(v);
+        }
+        if let Some(v) = patch.auto_preview {
+            repo.auto_preview = v;
+        }
+        if let Some(v) = patch.company {
+            repo.company = clean(v);
+        }
         self.conn().execute(
-            "UPDATE repos SET name=?2, enabled=?3, scan_enabled=?4, test_command=?5, default_branch=?6, notes=?7
+            "UPDATE repos SET name=?2, enabled=?3, scan_enabled=?4, test_command=?5, default_branch=?6, notes=?7,
+                run_command=?8, run_files=?9, auto_preview=?10, company=?11
              WHERE id=?1",
-            params![id, repo.name, repo.enabled, repo.scan_enabled, repo.test_command, repo.default_branch, repo.notes],
+            params![
+                id,
+                repo.name,
+                repo.enabled,
+                repo.scan_enabled,
+                repo.test_command,
+                repo.default_branch,
+                repo.notes,
+                repo.run_command,
+                repo.run_files,
+                repo.auto_preview,
+                repo.company
+            ],
         )?;
         Ok(repo)
     }
@@ -268,6 +309,17 @@ impl Db {
             params![id, remote_url, provider.as_str()],
         )?;
         Ok(())
+    }
+
+    pub fn set_repo_icon(&self, id: i64, icon: &str) -> Result<()> {
+        self.conn().execute("UPDATE repos SET icon=?2 WHERE id=?1", params![id, icon])?;
+        Ok(())
+    }
+
+    /// Troca o nome de uma empresa em todos os projetos dela; vazio desfaz o grupo.
+    pub fn rename_company(&self, from: &str, to: &str) -> Result<usize> {
+        let to = Some(to.trim()).filter(|t| !t.is_empty());
+        Ok(self.conn().execute("UPDATE repos SET company=?2 WHERE company=?1", params![from, to])?)
     }
 
     pub fn set_last_scan(&self, id: i64, at: DateTime<Utc>) -> Result<()> {
@@ -340,6 +392,7 @@ impl Db {
             issue_url: r.get(24)?,
             plan_first: r.get(25)?,
             base_branch: r.get(26)?,
+            preview_path: r.get(27)?,
         })
     }
 
@@ -433,7 +486,7 @@ impl Db {
         self.conn().execute(
             "UPDATE jobs SET status=?2, stage=?3, branch=?4, worktree_path=?5, pr_url=?6, pr_draft=?7,
                 summary=?8, error=?9, findings_before=?10, findings_after=?11, cost_usd=?12, session_id=?13,
-                restarts=?14, not_before=?15, started_at=?16, finished_at=?17, base_branch=?18
+                restarts=?14, not_before=?15, started_at=?16, finished_at=?17, base_branch=?18, preview_path=?19
              WHERE id=?1",
             params![
                 j.id,
@@ -453,7 +506,8 @@ impl Db {
                 j.not_before,
                 j.started_at,
                 j.finished_at,
-                j.base_branch
+                j.base_branch,
+                j.preview_path
             ],
         )?;
         Ok(())
@@ -634,6 +688,13 @@ mod tests {
         let r = db.update_repo(r.id, RepoPatch { test_command: Some("  ".into()), ..Default::default() }).unwrap();
         assert_eq!(r.test_command, None);
         assert_eq!(db.list_repos().unwrap().len(), 1);
+
+        db.update_repo(r.id, RepoPatch { company: Some(" Cogna ".into()), run_command: Some("npm start".into()), ..Default::default() }).unwrap();
+        assert_eq!(db.rename_company("Cogna", "Cogna Educação").unwrap(), 1);
+        let r = db.get_repo(r.id).unwrap();
+        assert_eq!((r.company.as_deref(), r.run_command.as_deref(), r.auto_preview), (Some("Cogna Educação"), Some("npm start"), true));
+        db.rename_company("Cogna Educação", " ").unwrap();
+        assert_eq!(db.get_repo(r.id).unwrap().company, None);
     }
 
     #[test]

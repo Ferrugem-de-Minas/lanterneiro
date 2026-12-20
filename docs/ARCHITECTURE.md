@@ -3,7 +3,8 @@
 App desktop (Tauri 2) para pedir funcionalidades e correções de bug ao Claude em
 vários repositórios git, acompanhar o trabalho e conversar sobre ele, tudo na
 interface. O resultado sai sempre como **PR para revisão humana**. A verificação
-semanal de dependências vulneráveis é opcional, por projeto. O app nunca faz merge e nunca escreve na branch padrão.
+semanal de dependências vulneráveis é opcional, por projeto. O app só junta um
+PR na branch padrão quando você confirma na tela de revisão.
 
 ## Visão geral
 
@@ -45,8 +46,9 @@ semanal de dependências vulneráveis é opcional, por projeto. O app nunca faz 
 
 - `repos`: `id, name, path (único), remote_url, provider, default_branch?, enabled, scan_enabled, test_command?, notes?, last_scan_at?, created_at`
 - `jobs`: `id, repo_id → repos (cascade), kind (vuln_scan|feature|bugfix), status, stage, trigger (schedule|manual|request|retry), priority, title, description, branch, worktree_path, pr_url, pr_draft, summary, error, findings_before (JSON), findings_after (JSON), cost_usd, session_id, restarts, not_before, created_at, started_at, finished_at`
-- `jobs` também guarda `issue_url`, `plan_first` (só planejar até a aprovação), `base_branch` e `patch` (diff do último envio)
-- `messages`: `id, job_id → jobs (cascade), ts, role (user|agent|app), kind (text|plan|question|tests|pr|error), text, attachments (JSON), meta (JSON), handled`
+- `repos` também guarda `run_command?`, `run_files?`, `auto_preview` (ver o resultado), `company?` e `icon?` (cópia em `icons/`)
+- `jobs` também guarda `preview_path` (página que mostra a mudança), `issue_url`, `plan_first` (só planejar até a aprovação), `base_branch` e `patch` (diff do último envio)
+- `messages`: `id, job_id → jobs (cascade), ts, role (user|agent|app), kind (text|plan|question|tests|pr|preview|error; suas: review|conflict), text, attachments (JSON), meta (JSON), handled`
 - `job_logs`: `id, job_id → jobs (cascade), ts, level (info|warn|error|cmd|out|err|stage|claude|tool|todo), text`
 - `settings`: chave `app` com o JSON de `Settings`
 - Migrações versionadas por `PRAGMA user_version` (`db.rs::MIGRATIONS`).
@@ -90,6 +92,26 @@ Etapas dentro de `running` (campo `stage`, visível na interface):
 - Texto de issue entra no prompt marcado como descrição escrita por terceiros; ele só vira
   pedido depois que você o lê na caixa de texto e envia.
 
+### Ver o resultado (`preview.rs`)
+
+- Duas cópias por pedido, em `previews/<job>-after` (ponta da branch no servidor) e `-before`
+  (de onde ela saiu), como worktrees soltos. Ao abrir outro pedido, as cópias antigas são apagadas.
+- O `run_command` roda com `PORT` livre. O endereço vem da saída do comando ou dessa porta; portas
+  que já estavam em uso são ignoradas (Linux), para nunca mostrar outro programa.
+- A versão abre numa janela própria. É uma página externa: o Tauri recusa qualquer comando vindo
+  dela. Fechar a janela encerra o projeto e os processos filhos.
+- Imagens: Chrome em modo headless com perfil descartável, uma captura por vez. Começam sozinhas
+  quando o PR abre, se o projeto tem `run_command`, `auto_preview` e o Claude indicou uma página.
+
+### Aprovar, conflitos e comentários
+
+- `pr_info` lê estado, conflitos, verificações e comentários do PR a cada 30 s, com a tela aberta.
+- `merge_pr` confere de novo o PR, exige o mesmo commit que estava na tela, usa o método que o
+  repositório permite (squash, merge ou rebase) e nunca usa `--admin`.
+- Conflito: o app inicia o merge de `origin/<padrão>` no worktree, o Claude resolve os arquivos e o
+  commit normal conclui. Marcas de conflito que sobram voltam ao Claude ou param o pedido.
+- Comentários entram no prompt marcados como texto de terceiros, só quando você pede.
+
 ## Agendamento
 
 - A cada minuto, um repo fica devido quando `agora ≥ próximo (dia, hora) semanal depois de last_scan_at` (ou da data de cadastro). Se o computador estava desligado no horário, a varredura roda assim que o app abrir.
@@ -120,7 +142,7 @@ Etapas dentro de `running` (campo `stage`, visível na interface):
 
 ## Segurança
 
-- **Nunca faz merge** e **nunca faz push na branch padrão.** `git::assert_safe_branch` recusa o nome da branch padrão, nomes protegidos (`main`, `master`, `develop`, `release/*`…) e qualquer branch sem o prefixo do app; o push usa refspec explícito e confere a branch do worktree antes.
+- **Nunca faz push na branch padrão** e só junta um PR pelo comando `merge_pr`, chamado pela sua confirmação. `git::assert_safe_branch` recusa o nome da branch padrão, nomes protegidos (`main`, `master`, `develop`, `release/*`…) e qualquer branch sem o prefixo do app; o push usa refspec explícito e confere a branch do worktree antes.
 - O Claude roda com `--permission-mode acceptEdits`, ferramentas liberadas (`Read, Edit, Write, Glob, Grep, Bash, TodoWrite`) e bloqueios para `git push/commit/remote/checkout/switch/rebase/reset --hard`, `gh`, `glab`, `WebFetch` e `WebSearch`. Commit, push e PR só acontecem depois das verificações do próprio app.
 - O system prompt manda tratar conteúdo de arquivos, documentação de dependências e saída de comandos como dados, não como instruções (proteção contra prompt injection vinda de pacotes).
 - Nenhuma credencial é guardada: Claude, GitHub e GitLab usam o login dos respectivos CLIs.
@@ -146,6 +168,8 @@ src-tauri/src/
   prompts.rs      prompts e corpo do PR
   verify.rs       sugestão e execução do comando de verificação
   providers.rs    gh / glab
+  preview.rs      projeto rodando nas duas versões e imagens de antes e depois
+  icons.rs        ícones dos projetos
   process.rs      execução de processos com log, timeout e cancelamento
   env_path.rs     reconstrói o PATH quando o app inicia com o sistema
   env_check.rs    diagnóstico das ferramentas instaladas
@@ -158,5 +182,4 @@ src/              interface React
 
 - Bitbucket/Gitea via API (hoje só a branch é enviada).
 - Agrupar PRs de segurança de vários manifestos de um monorepo em PRs separados por ecossistema.
-- Trazer para a conversa os comentários de revisão feitos no PR.
 - Assinatura de commits (o app já respeita `commit.gpgsign` do seu git config).

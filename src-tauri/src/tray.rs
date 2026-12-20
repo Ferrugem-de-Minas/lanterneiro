@@ -53,7 +53,9 @@ pub fn create(app: &AppHandle, paused: bool) -> tauri::Result<()> {
             "quit" => {
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
-                    app.state::<AppState>().queue.shutdown().await;
+                    let state = app.state::<AppState>();
+                    state.previews.shutdown().await;
+                    state.queue.shutdown().await;
                     app.exit(0);
                 });
             }

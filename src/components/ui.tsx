@@ -2,6 +2,26 @@ import { useSyncExternalStore, type ReactNode } from "react";
 import { STATUS_LABEL, STATUS_TONE, type Tone } from "../format";
 import type { JobStatus } from "../types";
 
+const ICONS = {
+  image: "M3 5.5A1.5 1.5 0 0 1 4.5 4h11A1.5 1.5 0 0 1 17 5.5v9a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5zM3.5 14l4-4 3 3 2-2 4 4M13 7.6v.01",
+  search: "M8.8 14.6a5.8 5.8 0 1 0 0-11.6 5.8 5.8 0 0 0 0 11.6ZM13 13l4 4",
+  chevron: "m7.5 5 5 5-5 5",
+  open: "M8 4H4.5v11.5H16V12M11.5 4H16v4.5M15.5 4.5 9 11",
+  plus: "M10 4v12M4 10h12",
+  gear: "M4 6h7M15 6h1M4 14h1M9 14h7M13 4v4M7 12v4",
+  check: "m4.5 10.5 3.5 3.5 7.5-8",
+  alert: "M10 5.5v5.5M10 14.3v.01",
+  dots: "M6 10h8",
+} as const;
+
+export function Icon({ name, className = "" }: { name: keyof typeof ICONS; className?: string }) {
+  return (
+    <svg className={`icon ${className}`} viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d={ICONS[name]} />
+    </svg>
+  );
+}
+
 export function Badge({ tone = "neutral", children }: { tone?: Tone; children: ReactNode }) {
   return <span className={`badge badge-${tone}`}>{children}</span>;
 }

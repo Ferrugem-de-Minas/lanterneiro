@@ -245,7 +245,7 @@ async fn read_stream<R: AsyncRead + Unpin>(
 }
 
 /// Encerra o processo e seus filhos (npm, cargo, testes iniciados pelo Claude).
-async fn kill_tree(pid: Option<u32>, child: &mut tokio::process::Child) {
+pub async fn kill_tree(pid: Option<u32>, child: &mut tokio::process::Child) {
     #[cfg(unix)]
     if let Some(pid) = pid {
         // O processo foi criado como líder do próprio grupo: matar -pid mata o grupo.

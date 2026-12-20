@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, events } from "./api";
-import type { Job, LogLine, Message } from "./types";
+import { api, errorText, events } from "./api";
+import type { Job, LogLine, Message, Preview, PrInfo } from "./types";
 
 /** Lista de jobs que se atualiza sozinha com os eventos do núcleo. */
 export function useJobs(repoId?: number, limit = 200) {
@@ -67,6 +67,43 @@ export function useMessages(id: number) {
     };
   }, [id, reload]);
   return { messages, reload };
+}
+
+/** PR no servidor: verificações, conflitos e comentários. */
+export function usePrInfo(job: Job | null) {
+  const [info, setInfo] = useState<PrInfo | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const id = job?.id;
+  const open = job?.status === "pr_open";
+  const reload = useCallback(() => {
+    if (id === undefined || !open) return;
+    api.prInfo(id).then((i) => {
+      setInfo(i);
+      setError(null);
+    }).catch((e) => setError(errorText(e)));
+  }, [id, open]);
+  useEffect(() => {
+    setInfo(null);
+    setError(null);
+    reload();
+    if (!open) return;
+    const t = setInterval(reload, 30_000);
+    return () => clearInterval(t);
+  }, [reload, open, job?.finishedAt]);
+  return { info, error, reload };
+}
+
+/** Versões abertas para ver o resultado. */
+export function usePreview(id: number) {
+  const [preview, setPreview] = useState<Preview | null>(null);
+  useEffect(() => {
+    const un = events.onPreview((p) => p.jobId === id && setPreview(p));
+    un.then(() => api.getPreview(id)).then(setPreview).catch(console.error);
+    return () => {
+      un.then((f) => f());
+    };
+  }, [id]);
+  return preview;
 }
 
 /** Relógio para durações que andam sozinhas. */

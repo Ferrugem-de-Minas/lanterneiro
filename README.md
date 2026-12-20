@@ -4,7 +4,7 @@
 
 Em Minas, lanterneiro é quem conserta a lataria do carro. Aqui, ele cuida dos seus
 repositórios: você escreve o que quer mudar ou o que está quebrado, e o Claude faz.
-Pedir, acompanhar, responder, revisar e ajustar acontece tudo na janela do app, sem terminal.
+Pedir, acompanhar, testar o resultado e aprovar acontece tudo na janela do app, sem terminal.
 
 ![Todos os pedidos](docs/screenshots/pedidos.png)
 
@@ -14,12 +14,17 @@ Pedir, acompanhar, responder, revisar e ajustar acontece tudo na janela do app, 
 - **Acompanhe ao vivo**: as tarefas, o que o Claude está fazendo agora e os arquivos que já mudaram.
 - **Converse.** Se faltar uma informação, o Claude pergunta. Você pode escrever enquanto
   ele trabalha ou pedir ajustes depois: tudo continua na mesma branch e no mesmo PR.
-- **Revise no app**: resposta em linguagem simples, resultado dos testes e todas as mudanças.
-- **Você decide.** O app abre o PR (GitHub) ou MR (GitLab) e avisa. Ele nunca faz merge e
-  nunca faz push na branch padrão.
+- **Veja funcionando antes de aprovar**: imagens de antes e depois da página que mudou, e um
+  botão que abre a versão nova e a atual lado a lado, em cópias separadas da sua pasta.
+- **Aprove ali mesmo.** Testes, verificações do servidor, conflitos e comentários do PR
+  aparecem no pedido. O Claude resolve conflitos e comentários quando você pede.
+- **Você decide.** O app abre o PR (GitHub) ou MR (GitLab) e avisa. Nada entra na branch padrão
+  sem o seu clique em **Aprovar e juntar**, com confirmação.
+- **Muitos projetos?** Eles ficam agrupados por empresa, com ícone e busca (Ctrl+K).
 
 ![Um pedido em andamento](docs/screenshots/andamento.png)
-![Revisão das mudanças](docs/screenshots/revisao.png)
+![Resultado antes e depois](docs/screenshots/revisao.png)
+![Projetos por empresa](docs/screenshots/projetos.png)
 
 _As telas acima usam dados de exemplo._
 
@@ -117,8 +122,17 @@ no menu da bandeja.
 4. O app roda o comando de testes. Se falhar, devolve o erro ao Claude (até 2 rodadas extras, configurável).
 5. Commit, push da branch `ai-maintainer/...` e abertura do PR. Se os testes continuam
    falhando, ele sai como rascunho. Pedidos feitos a partir de uma issue a fecham no merge.
-6. Uma mensagem nova retoma a mesma conversa e atualiza o mesmo PR. Se ele já foi
+6. Você revisa na aba **Resultado** e aprova. A aprovação vale para o commit que estava na tela e
+   respeita as regras do repositório: se ele exige outra revisão, o botão espera.
+7. Uma mensagem nova retoma a mesma conversa e atualiza o mesmo PR. Se ele já foi
    aceito ou fechado, as mudanças vão para um PR novo.
+
+### Ver o resultado
+
+Na primeira vez, o app sugere o comando que abre o projeto (ex.: `npm install && npm run dev`).
+Ele roda numa cópia separada, com uma porta livre em `$PORT`. Arquivos fora do git, como o `.env`,
+só são copiados se você marcar; não use os que apontam para dados reais. As imagens de antes e
+depois precisam do Google Chrome, do Chromium ou do Edge instalado e mostram a página sem login.
 
 A verificação de segurança audita as dependências, pede a correção ao Claude, testa, audita
 de novo e abre um PR com a tabela do que foi corrigido e do que ficou pendente.
@@ -138,7 +152,9 @@ de novo e abre um PR com a tabela do que foi corrigido e do que ficou pendente.
 | Permitir `ANTHROPIC_API_KEY` | não (força o uso da assinatura) |
 
 Por projeto: ativo, verificação de segurança (desligada ao adicionar), branch padrão,
-comando de testes e instruções extras para o Claude ("não atualize o React", "use pnpm"…).
+comando de testes, comando que abre o projeto, empresa, ícone e instruções extras para o Claude
+("não atualize o React", "use pnpm"…). Em **Organizar**, na barra lateral, dá para mudar a empresa
+de vários projetos de uma vez.
 
 ## Sobre a assinatura do Claude
 
@@ -152,9 +168,8 @@ Configurações.
 ## Problemas comuns
 
 - **"programa `npm` não encontrado" só quando o app inicia com o sistema**: o
-  app reconstrói o PATH a partir do seu shell de login, mas gerenciadores como
-  nvm/asdf podem ficar de fora. Adicione as pastas em Configurações → Pastas
-  extras no PATH.
+  app reconstrói o PATH a partir do seu shell. Se algo ainda ficar de fora, adicione a
+  pasta em Configurações → Pastas extras no PATH.
 - **O Claude diz que não está logado**: rode `claude` no terminal e use `/login`.
 - **O PR não abriu, só a branch foi enviada**: instale e autentique o `gh` ou
   o `glab`, ou o host não é GitHub/GitLab.

@@ -44,6 +44,8 @@ pub struct Queue {
     claude_blocked_until: Mutex<Option<DateTime<Utc>>>,
     shutting_down: AtomicBool,
     wake: Notify,
+    /// Avisado sempre que um pedido termina de rodar.
+    after: std::sync::OnceLock<Box<dyn Fn(Job) + Send + Sync>>,
 }
 
 impl Queue {
@@ -57,7 +59,12 @@ impl Queue {
             claude_blocked_until: Mutex::new(None),
             shutting_down: AtomicBool::new(false),
             wake: Notify::new(),
+            after: Default::default(),
         })
+    }
+
+    pub fn on_finished(&self, f: impl Fn(Job) + Send + Sync + 'static) {
+        let _ = self.after.set(Box::new(f));
     }
 
     pub fn start(self: &Arc<Self>) {
@@ -203,6 +210,8 @@ impl Queue {
         });
         if late {
             let _ = self.resume(job.id);
+        } else if let (Some(f), Ok(j)) = (self.after.get(), self.db.get_job(job.id)) {
+            f(j);
         }
     }
 

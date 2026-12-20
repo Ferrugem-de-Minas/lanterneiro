@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errorText } from "../api";
-import { toast } from "./ui";
+import { Icon, toast } from "./ui";
 
-export function Thumb({ path, onRemove }: { path: string; onRemove?: () => void }) {
+/** Imagem guardada pelo app, pronta para um `<img>`. */
+export function useImage(path: string | undefined) {
   const [url, setUrl] = useState<string>();
-  const [big, setBig] = useState(false);
   useEffect(() => {
+    if (!path) return setUrl(undefined);
     let made: string | undefined;
     let alive = true;
     api
@@ -19,6 +20,12 @@ export function Thumb({ path, onRemove }: { path: string; onRemove?: () => void 
       if (made) URL.revokeObjectURL(made);
     };
   }, [path]);
+  return url;
+}
+
+export function Thumb({ path, onRemove }: { path: string; onRemove?: () => void }) {
+  const url = useImage(path);
+  const [big, setBig] = useState(false);
   useEffect(() => {
     if (!big) return;
     const close = (e: KeyboardEvent) => e.key === "Escape" && setBig(false);
@@ -61,7 +68,7 @@ export function useAttachments() {
     },
     button: (
       <>
-        <button type="button" className="btn btn-ghost" onClick={() => input.current?.click()}>Imagem</button>
+        <button type="button" className="btn btn-small" onClick={() => input.current?.click()}><Icon name="image" /> Imagem</button>
         <input ref={input} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden onChange={(e) => {
           add([...(e.target.files ?? [])]);
           e.target.value = "";

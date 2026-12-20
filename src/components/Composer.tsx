@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, errorText } from "../api";
 import type { Navigate } from "../App";
 import type { Issue, JobKind, RepoView } from "../types";
+import { byCompany } from "../companies";
 import { useAttachments } from "./Attachments";
 import { toast } from "./ui";
 
@@ -35,6 +36,9 @@ export function Composer({ repos, repoId, nav, draft }: { repos: RepoView[]; rep
   const [sending, setSending] = useState(false);
   const files = useAttachments();
   const area = useRef<HTMLTextAreaElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const [open, setOpen] = useState(false);
+  const groups = byCompany(enabled);
   const target = repoId ?? (enabled.some((r) => r.id === picked) ? picked : enabled[0]?.id);
 
   useEffect(() => {
@@ -58,6 +62,15 @@ export function Composer({ repos, repoId, nav, draft }: { repos: RepoView[]; rep
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 360)}px`;
   }, [text]);
+
+  // Recolhe só depois do clique terminar: antes, a tela andaria debaixo do mouse.
+  useEffect(() => {
+    if (!open) return;
+    const out = (e: MouseEvent) => !form.current?.contains(e.target as Node) && setOpen(false);
+    document.addEventListener("click", out);
+    return () => document.removeEventListener("click", out);
+  }, [open]);
+  const full = open || !!text.trim() || files.paths.length > 0;
 
   async function send() {
     if (!text.trim() || !target || sending) return;
@@ -87,7 +100,7 @@ export function Composer({ repos, repoId, nav, draft }: { repos: RepoView[]; rep
   }
 
   return (
-    <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
+    <form ref={form} className={full ? "composer" : "composer is-small"} onFocus={() => setOpen(true)} onSubmit={(e) => { e.preventDefault(); send(); }}>
       <div className="composer-top">
         <div className="segmented" role="radiogroup" aria-label="Tipo de pedido">
           {(["feature", "bugfix"] as JobKind[]).map((k) => (
@@ -100,7 +113,9 @@ export function Composer({ repos, repoId, nav, draft }: { repos: RepoView[]; rep
           <label className="picker">
             em
             <select value={target} onChange={(e) => setPicked(Number(e.target.value))} aria-label="Projeto">
-              {enabled.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+              {groups.length > 1
+                ? groups.map((g) => <optgroup key={g.name} label={g.name}>{g.repos.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</optgroup>)
+                : enabled.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
             </select>
           </label>
         )}

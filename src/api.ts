@@ -9,11 +9,15 @@ import type {
   JobKind,
   LogLine,
   Message,
-  PrChecks,
+  PrComment,
+  PrInfo,
+  PrState,
+  Preview,
   RepoPatch,
   RepoView,
   Settings,
   ToolStatus,
+  Version,
 } from "./types";
 
 export const api = {
@@ -37,7 +41,22 @@ export const api = {
   approvePlan: (id: number) => invoke<Job>("approve_plan", { id }),
   getDiff: (id: number) => invoke<string>("get_diff", { id }),
   listIssues: (repoId: number) => invoke<Issue[]>("list_issues", { repoId }),
-  prChecks: (id: number) => invoke<PrChecks | null>("pr_checks", { id }),
+  prInfo: (id: number) => invoke<PrInfo>("pr_info", { id }),
+  mergePr: (id: number, head: string) => invoke<PrState>("merge_pr", { id, head }),
+  resolveComments: (id: number, comments: PrComment[]) => invoke<Job>("resolve_comments", { id, comments }),
+  resolveConflicts: (id: number) => invoke<Job>("resolve_conflicts", { id }),
+  getPreview: (id: number) => invoke<Preview>("get_preview", { id }),
+  startPreview: (id: number, version: Version) => invoke<void>("start_preview", { id, version }),
+  stopPreview: (id: number, version: Version) => invoke<void>("stop_preview", { id, version }),
+  openPreview: (id: number, version: Version) => invoke<void>("open_preview", { id, version }),
+  capturePreview: (id: number) => invoke<void>("capture_preview", { id }),
+  suggestRun: (repoId: number) => invoke<{ command: string | null; files: string[] }>("suggest_run", { repoId }),
+  renameCompany: (from: string, to: string) => invoke<void>("rename_company", { from, to }),
+  repoIcon: (id: number) => invoke<ArrayBuffer>("repo_icon", { id }),
+  /** Sem arquivo, tira o ícone. */
+  setRepoIcon: async (id: number, file?: Blob) =>
+    invoke<void>("set_repo_icon", file ? new Uint8Array(await file.arrayBuffer()) : new Uint8Array(0), { headers: { repo: String(id) } }),
+  findRepoIcon: (id: number) => invoke<void>("set_repo_icon", new Uint8Array(0), { headers: { repo: String(id), detect: "1" } }),
   saveAttachment: async (file: Blob) => invoke<string>("save_attachment", new Uint8Array(await file.arrayBuffer())),
   readAttachment: (path: string) => invoke<ArrayBuffer>("read_attachment", { path }),
   listJobs: (repoId?: number, limit?: number) => invoke<Job[]>("list_jobs", { repoId, limit }),
@@ -69,6 +88,7 @@ export const events = {
     listen<LogLine>("job-log", (e) => cb(e.payload)),
   onJobMessage: (cb: (m: Message) => void): Promise<UnlistenFn> =>
     listen<Message>("job-message", (e) => cb(e.payload)),
+  onPreview: (cb: (p: Preview) => void): Promise<UnlistenFn> => listen<Preview>("preview-updated", (e) => cb(e.payload)),
   onNewRequest: (cb: () => void): Promise<UnlistenFn> => listen("new-request", () => cb()),
   onReposChanged: (cb: () => void): Promise<UnlistenFn> => listen("repos-changed", () => cb()),
   onSettingsChanged: (cb: () => void): Promise<UnlistenFn> => listen("settings-changed", () => cb()),

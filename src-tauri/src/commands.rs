@@ -7,8 +7,10 @@ use tauri_plugin_autostart::ManagerExt;
 
 use crate::env_check::{self, ToolStatus};
 use crate::git;
+use crate::icons;
 use crate::models::*;
-use crate::providers::{self, Issue, PrChecks};
+use crate::preview::{self, Preview, RunSuggestion, Version};
+use crate::providers::{self, Issue, PrComment, PrInfo, PrState};
 use crate::queue::FirstMessage;
 use crate::scheduler;
 use crate::settings::Settings;
@@ -49,12 +51,70 @@ pub async fn add_repo(state: State<'_, AppState>, path: String, scan_now: bool) 
         .db
         .insert_repo(&info.name, &top, info.remote_url.as_deref(), info.provider, info.default_branch.as_deref(), test.as_deref())
         .map_err(err)?;
+    if let Some(company) = suggested_company(&state, &repo) {
+        let _ = state.db.update_repo(repo.id, RepoPatch { company: Some(company), ..Default::default() });
+    }
+    icons::detect_and_save(&state, &repo);
     if scan_now {
         state.queue.enqueue_scan(&repo, Trigger::Manual).map_err(err)?;
     }
     state.events.repos_changed();
     let repo = state.db.get_repo(repo.id).map_err(err)?;
     Ok(view(&state, repo, &state.settings()))
+}
+
+/// Empresa dos outros projetos do mesmo dono; sem nenhum, o próprio dono.
+fn suggested_company(state: &AppState, repo: &Repo) -> Option<String> {
+    let owner = git::remote_owner(repo.remote_url.as_deref()?)?;
+    let repos = state.db.list_repos().unwrap_or_default();
+    let mut same = repos.into_iter().filter(|r| r.id != repo.id && r.remote_url.as_deref().and_then(git::remote_owner).as_deref() == Some(&owner)).peekable();
+    if same.peek().is_some() {
+        return same.find_map(|r| r.company);
+    }
+    Some(owner)
+}
+
+#[tauri::command]
+pub fn rename_company(state: State<'_, AppState>, from: String, to: String) -> CmdResult<()> {
+    state.db.rename_company(&from, &to).map_err(err)?;
+    state.events.repos_changed();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn repo_icon(state: State<'_, AppState>, id: i64) -> CmdResult<tauri::ipc::Response> {
+    let icon = state.db.get_repo(id).map_err(err)?.icon.filter(|i| !i.is_empty()).ok_or("projeto sem ícone")?;
+    Ok(tauri::ipc::Response::new(std::fs::read(icon).map_err(err)?))
+}
+
+/// Guarda a imagem enviada como ícone (cabeçalho `repo`). Corpo vazio tira o
+/// ícone; com `detect`, procura um dentro do projeto.
+#[tauri::command]
+pub fn set_repo_icon(state: State<'_, AppState>, request: tauri::ipc::Request<'_>) -> CmdResult<()> {
+    let header = |k: &str| request.headers().get(k).and_then(|v| v.to_str().ok());
+    let id: i64 = header("repo").and_then(|v| v.parse().ok()).ok_or("projeto não informado")?;
+    let repo = state.db.get_repo(id).map_err(err)?;
+    if header("detect").is_some() {
+        if !icons::detect_and_save(&state, &repo) {
+            return Err("não achei um ícone dentro deste projeto".into());
+        }
+    } else {
+        let bytes = body_bytes(&request)?;
+        if bytes.is_empty() {
+            icons::clear(&state, &repo).map_err(err)?;
+        } else {
+            icons::save(&state, &repo, &bytes).map_err(err)?;
+        }
+    }
+    state.events.repos_changed();
+    Ok(())
+}
+
+fn body_bytes(request: &tauri::ipc::Request<'_>) -> CmdResult<Vec<u8>> {
+    match request.body() {
+        tauri::ipc::InvokeBody::Raw(b) => Ok(b.clone()),
+        tauri::ipc::InvokeBody::Json(v) => serde_json::from_value(v.clone()).map_err(err),
+    }
 }
 
 #[tauri::command]
@@ -65,10 +125,15 @@ pub fn update_repo(state: State<'_, AppState>, id: i64, patch: RepoPatch) -> Cmd
 }
 
 #[tauri::command]
-pub fn remove_repo(state: State<'_, AppState>, id: i64) -> CmdResult<()> {
+pub async fn remove_repo(state: State<'_, AppState>, id: i64) -> CmdResult<()> {
     if state.queue.has_running_for_repo(id) {
         return Err("há um job rodando neste repositório; cancele-o antes de remover".into());
     }
+    let repo = state.db.get_repo(id).map_err(err)?;
+    for j in state.db.list_jobs(Some(id), 1000).map_err(err)? {
+        state.previews.clean(&PathBuf::from(&repo.path), j.id).await;
+    }
+    let _ = icons::clear(&state, &repo);
     state.db.delete_repo(id).map_err(err)?;
     state.events.repos_changed();
     Ok(())
@@ -132,10 +197,7 @@ fn own_attachments(state: &AppState, paths: Vec<String>) -> CmdResult<Vec<String
 pub fn save_attachment(state: State<'_, AppState>, request: tauri::ipc::Request<'_>) -> CmdResult<String> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static N: AtomicU64 = AtomicU64::new(0);
-    let bytes: Vec<u8> = match request.body() {
-        tauri::ipc::InvokeBody::Raw(b) => b.clone(),
-        tauri::ipc::InvokeBody::Json(v) => serde_json::from_value(v.clone()).map_err(err)?,
-    };
+    let bytes = body_bytes(&request)?;
     if bytes.len() > 10 * 1024 * 1024 {
         return Err("a imagem passa de 10 MB".into());
     }
@@ -147,7 +209,7 @@ pub fn save_attachment(state: State<'_, AppState>, request: tauri::ipc::Request<
     Ok(path.to_string_lossy().into_owned())
 }
 
-fn image_type(b: &[u8]) -> Option<&'static str> {
+pub fn image_type(b: &[u8]) -> Option<&'static str> {
     match b {
         [0x89, b'P', b'N', b'G', ..] => Some("png"),
         [0xFF, 0xD8, 0xFF, ..] => Some("jpg"),
@@ -180,8 +242,14 @@ pub fn send_message(state: State<'_, AppState>, id: i64, text: String, attachmen
         return Err("escreva uma mensagem".into());
     }
     let attachments = own_attachments(&state, attachments)?;
-    let m = state.db.add_message(id, "user", "text", text.trim(), &attachments, None).map_err(err)?;
+    continue_with(&state, id, "text", text.trim(), &attachments, None)
+}
+
+/// Grava a sua fala e põe o pedido de volta para trabalhar.
+fn continue_with(state: &AppState, id: i64, kind: &str, text: &str, attachments: &[String], meta: Option<serde_json::Value>) -> CmdResult<Job> {
+    let m = state.db.add_message(id, "user", kind, text, attachments, meta).map_err(err)?;
     state.events.emit(crate::events::EV_JOB_MESSAGE, m);
+    state.previews.stop_job(id);
     state.queue.resume(id).map_err(err)
 }
 
@@ -216,12 +284,104 @@ pub async fn list_issues(state: State<'_, AppState>, repo_id: i64) -> CmdResult<
     providers::list_issues(repo.provider, &PathBuf::from(&repo.path)).await.map_err(err)
 }
 
-#[tauri::command]
-pub async fn pr_checks(state: State<'_, AppState>, id: i64) -> CmdResult<Option<PrChecks>> {
+/// Pedido pronto para revisar, com o PR e a pasta do projeto.
+fn open_pr(state: &AppState, id: i64) -> CmdResult<(Job, String, Repo)> {
     let job = state.db.get_job(id).map_err(err)?;
-    let Some(url) = job.pr_url else { return Ok(None) };
+    if job.status != JobStatus::PrOpen {
+        return Err("este pedido não tem um PR esperando revisão".into());
+    }
+    let url = job.pr_url.clone().ok_or("este pedido não tem PR")?;
     let repo = state.db.get_repo(job.repo_id).map_err(err)?;
-    providers::pr_checks(repo.provider, &PathBuf::from(&repo.path), &url).await.map(Some).map_err(err)
+    Ok((job, url, repo))
+}
+
+#[tauri::command]
+pub async fn pr_info(state: State<'_, AppState>, id: i64) -> CmdResult<PrInfo> {
+    let (_, url, repo) = open_pr(&state, id)?;
+    providers::pr_info(repo.provider, &PathBuf::from(&repo.path), &url).await.map_err(err)
+}
+
+/// A sua aprovação: junta o PR na branch padrão. É o único lugar do app que faz
+/// isso, e só roda pelo botão de confirmação da tela de revisão.
+#[tauri::command]
+pub async fn merge_pr(state: State<'_, AppState>, id: i64, head: String) -> CmdResult<PrState> {
+    let (_, url, repo) = open_pr(&state, id)?;
+    let path = PathBuf::from(&repo.path);
+    let info = providers::pr_info(repo.provider, &path, &url).await.map_err(err)?;
+    if info.head != head {
+        return Err("chegou código novo neste PR depois que você abriu a revisão. Veja as mudanças de novo antes de aprovar".into());
+    }
+    if info.draft {
+        return Err("o PR ainda é um rascunho, porque os testes falharam".into());
+    }
+    let result = providers::merge_pr(repo.provider, &path, &url, &head).await.map_err(err)?;
+    if result == PrState::Merged {
+        scheduler::resolve(&state, id, PrState::Merged);
+        let text = format!("Você aprovou. As mudanças estão na `{}`", info.base);
+        if let Ok(m) = state.db.add_message(id, "app", "pr", &text, &[], Some(serde_json::json!({ "url": url }))) {
+            state.events.emit(crate::events::EV_JOB_MESSAGE, m);
+        }
+        let (previews, job) = (state.previews.clone(), id);
+        tauri::async_runtime::spawn(async move { previews.clean(&path, job).await });
+    }
+    Ok(result)
+}
+
+/// Pede ao Claude para resolver comentários de revisão feitos no PR.
+#[tauri::command]
+pub fn resolve_comments(state: State<'_, AppState>, id: i64, comments: Vec<PrComment>) -> CmdResult<Job> {
+    open_pr(&state, id)?;
+    if comments.is_empty() {
+        return Err("escolha pelo menos um comentário".into());
+    }
+    let text = comments
+        .iter()
+        .map(|c| format!("{}{}:\n{}", c.author, c.place.as_ref().map(|p| format!(" em {p}")).unwrap_or_default(), c.body.trim()))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let ids: Vec<&str> = comments.iter().map(|c| c.id.as_str()).collect();
+    continue_with(&state, id, "review", &text, &[], Some(serde_json::json!({ "comments": ids })))
+}
+
+/// Pede ao Claude para trazer a branch padrão e resolver os conflitos.
+#[tauri::command]
+pub fn resolve_conflicts(state: State<'_, AppState>, id: i64) -> CmdResult<Job> {
+    let (job, _, _) = open_pr(&state, id)?;
+    let base = job.base_branch.unwrap_or_else(|| "branch padrão".into());
+    continue_with(&state, id, "conflict", &format!("Resolva os conflitos com a {base}."), &[], None)
+}
+
+#[tauri::command]
+pub fn get_preview(state: State<'_, AppState>, id: i64) -> Preview {
+    state.previews.get(id)
+}
+
+#[tauri::command]
+pub async fn start_preview(state: State<'_, AppState>, id: i64, version: Version) -> CmdResult<()> {
+    state.previews.start(id, version).await.map_err(err)
+}
+
+#[tauri::command]
+pub fn stop_preview(state: State<'_, AppState>, id: i64, version: Version) {
+    state.previews.stop(id, version);
+}
+
+// `async`: no Windows, criar janela num comando síncrono trava o app.
+#[tauri::command]
+pub async fn open_preview(state: State<'_, AppState>, id: i64, version: Version) -> CmdResult<()> {
+    let job = state.db.get_job(id).map_err(err)?;
+    state.previews.open_window(&job, version).map_err(err)
+}
+
+#[tauri::command]
+pub async fn capture_preview(state: State<'_, AppState>, id: i64) -> CmdResult<()> {
+    state.previews.capture(id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn suggest_run(state: State<'_, AppState>, repo_id: i64) -> CmdResult<RunSuggestion> {
+    let repo = state.db.get_repo(repo_id).map_err(err)?;
+    Ok(preview::suggest(&PathBuf::from(&repo.path)).await)
 }
 
 #[tauri::command]
@@ -273,6 +433,9 @@ pub async fn delete_job(state: State<'_, AppState>, id: i64) -> CmdResult<()> {
     let job = state.db.get_job(id).map_err(err)?;
     if !job.status.is_terminal() {
         return Err("cancele o job antes de removê-lo do histórico".into());
+    }
+    if let Ok(repo) = state.db.get_repo(job.repo_id) {
+        state.previews.clean(&PathBuf::from(&repo.path), id).await;
     }
     if let (Some(wt), Ok(repo)) = (&job.worktree_path, state.db.get_repo(job.repo_id)) {
         if PathBuf::from(wt).exists() {

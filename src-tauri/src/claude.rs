@@ -338,6 +338,7 @@ pub fn result_schema() -> Value {
             },
             "assumptions": {"type": "array", "items": {"type": "string"}},
             "reply": {"type": "string", "description": "Message shown to the person in the app's chat: short, plain language, markdown"},
+            "preview_path": {"type": "string", "description": "If the change can be seen on a page when the project runs in a browser, the path of the page that shows it best, starting with / (e.g. /orders?tab=open). Empty when no page shows it"},
             "questions": {
                 "type": "array",
                 "description": "Only when essential information is missing; leave empty otherwise",

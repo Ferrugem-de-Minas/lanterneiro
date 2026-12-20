@@ -106,6 +106,16 @@ pub struct Repo {
     pub test_command: Option<String>,
     /// Instruções extras do dono do repositório repassadas ao Claude.
     pub notes: Option<String>,
+    /// Comando que abre o projeto, para ver o resultado funcionando.
+    pub run_command: Option<String>,
+    /// Arquivos fora do git (um por linha, ex.: `.env`) copiados para a prévia.
+    pub run_files: Option<String>,
+    /// Tirar a imagem de antes e depois sozinho quando um pedido fica pronto.
+    pub auto_preview: bool,
+    /// Empresa (ou cliente) que agrupa os projetos na interface.
+    pub company: Option<String>,
+    /// Imagem guardada na pasta do app; vazio quando você tirou o ícone.
+    pub icon: Option<String>,
     pub last_scan_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
 }
@@ -120,6 +130,10 @@ pub struct RepoPatch {
     pub test_command: Option<String>,
     pub default_branch: Option<String>,
     pub notes: Option<String>,
+    pub run_command: Option<String>,
+    pub run_files: Option<String>,
+    pub auto_preview: Option<bool>,
+    pub company: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -146,6 +160,8 @@ pub struct Job {
     pub plan_first: bool,
     /// Branch de onde o trabalho saiu, para mostrar as mudanças.
     pub base_branch: Option<String>,
+    /// Endereço da página onde a mudança aparece (ex.: `/agenda`).
+    pub preview_path: Option<String>,
     pub findings_before: Option<serde_json::Value>,
     pub findings_after: Option<serde_json::Value>,
     pub cost_usd: Option<f64>,
@@ -178,7 +194,8 @@ pub struct Message {
     pub ts: DateTime<Utc>,
     /// `user` (você), `agent` (Claude) ou `app` (avisos do Lanterneiro).
     pub role: String,
-    /// `text`, `question`, `tests`, `pr` ou `error`.
+    /// `text`, `plan`, `question`, `tests`, `pr`, `preview` ou `error`. Nas suas:
+    /// `review` (comentários do PR) e `conflict` (trazer a branch padrão).
     pub kind: String,
     pub text: String,
     /// Imagens anexadas (caminhos na pasta de dados do app).

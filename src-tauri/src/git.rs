@@ -96,6 +96,17 @@ pub fn remote_host(url: &str) -> Option<String> {
     Some(left.rsplit('@').next()?.to_string())
 }
 
+/// Dono do repositório (`org` em `git@host:org/grupo/repo.git`).
+pub fn remote_owner(url: &str) -> Option<String> {
+    let url = url.trim();
+    let path = match url.split_once("://") {
+        Some((_, rest)) => rest.split_once('/')?.1,
+        None => url.split_once(':')?.1,
+    };
+    let (owner, rest) = path.trim_start_matches('/').split_once('/')?;
+    (!owner.is_empty() && !rest.is_empty()).then(|| owner.to_string())
+}
+
 pub async fn detect_default_branch(repo: &Path) -> Option<String> {
     if let Some(s) = git_opt(repo, &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]).await {
         if let Some(b) = s.strip_prefix("origin/") {
@@ -258,6 +269,69 @@ pub async fn changes(ctx: &JobCtx, worktree: &Path, since: &str) -> Result<Chang
     Ok(ChangeSet { files, commits_ahead: ahead.parse().unwrap_or(0) })
 }
 
+/// Traz `origin/<base>` para o worktree sem concluir o merge e devolve os
+/// arquivos em conflito. Quem conclui é o commit normal do pedido.
+pub async fn start_merge(ctx: &JobCtx, worktree: &Path, base: &str) -> Result<Vec<String>> {
+    if !merging(worktree).await {
+        let out = process::run(Some(ctx), spec(worktree, &["merge", "--no-commit", "--no-ff", &format!("origin/{base}")])).await?;
+        // Com conflito o git sai com erro, mas deixa o merge em andamento.
+        if !out.success() && !merging(worktree).await {
+            bail!("não foi possível trazer a branch `{base}`: {}", crate::events::tail_lines(out.combined().trim(), 10));
+        }
+    }
+    conflicts(worktree).await
+}
+
+pub async fn merging(worktree: &Path) -> bool {
+    git_opt(worktree, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).await.is_some()
+}
+
+async fn conflicts(worktree: &Path) -> Result<Vec<String>> {
+    let out = git(None, worktree, &["-c", "core.quotepath=off", "diff", "--name-only", "--diff-filter=U"]).await?;
+    Ok(out.lines().map(String::from).collect())
+}
+
+/// Arquivos do merge em andamento que ainda têm marcas de conflito.
+pub async fn unresolved(worktree: &Path) -> Result<Vec<String>> {
+    Ok(conflicts(worktree)
+        .await?
+        .into_iter()
+        .filter(|f| {
+            std::fs::read(worktree.join(f)).is_ok_and(|b| {
+                let text = String::from_utf8_lossy(&b);
+                text.lines().any(|l| l.starts_with("<<<<<<< ") || l.starts_with(">>>>>>> "))
+            })
+        })
+        .collect())
+}
+
+/// Cria (ou atualiza) um worktree solto em `commit`, só para ver o projeto rodando.
+pub async fn checkout_detached(repo: &Path, worktree: &Path, commit: &str) -> Result<()> {
+    let wt = worktree.to_string_lossy().into_owned();
+    if worktree.join(".git").exists() && git_opt(worktree, &["checkout", "--force", "--detach", commit]).await.is_some() {
+        return Ok(());
+    }
+    remove_worktree(None, repo, worktree, None).await;
+    if let Some(parent) = worktree.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    git(None, repo, &["worktree", "add", "--detach", &wt, commit]).await.context("criando a cópia para a prévia")?;
+    Ok(())
+}
+
+pub async fn rev(repo: &Path, reference: &str) -> Option<String> {
+    git_opt(repo, &["rev-parse", "--verify", "--quiet", &format!("{reference}^{{commit}}")]).await
+}
+
+pub async fn merge_base(repo: &Path, a: &str, b: &str) -> Option<String> {
+    git_opt(repo, &["merge-base", a, b]).await
+}
+
+/// Dos caminhos dados, os que o git ignora (arquivos locais, como `.env`).
+pub async fn is_ignored(repo: &Path, path: &str) -> bool {
+    git_opt(repo, &["check-ignore", "--", path]).await.is_some()
+}
+
 pub async fn current_branch(worktree: &Path) -> Option<String> {
     git_opt(worktree, &["rev-parse", "--abbrev-ref", "HEAD"]).await
 }
@@ -267,7 +341,7 @@ pub async fn commit_all(ctx: &JobCtx, worktree: &Path, message: &str) -> Result<
     args.extend(EXCLUDED_PATHSPECS.iter().copied());
     git(Some(ctx), worktree, &args).await?;
     let staged = git(Some(ctx), worktree, &["diff", "--cached", "--name-only"]).await?;
-    if staged.trim().is_empty() {
+    if staged.trim().is_empty() && !merging(worktree).await {
         return Ok(()); // Só havia commits do próprio Claude.
     }
     // Mensagem pela entrada padrão: preserva quebras de linha em qualquer SO.
@@ -343,6 +417,14 @@ mod tests {
         assert_eq!(detect_provider("git@github.com:o/r.git"), Provider::Github);
         assert_eq!(detect_provider("https://gitlab.empresa.com.br/o/r.git"), Provider::Gitlab);
         assert_eq!(detect_provider("https://bitbucket.org/o/r.git"), Provider::Unknown);
+    }
+
+    #[test]
+    fn owners() {
+        assert_eq!(remote_owner("git@github.com:org/repo.git").as_deref(), Some("org"));
+        assert_eq!(remote_owner("ssh://git@gitlab.com:2222/grupo/sub/r.git").as_deref(), Some("grupo"));
+        assert_eq!(remote_owner("https://github.com/org/repo").as_deref(), Some("org"));
+        assert_eq!(remote_owner("/srv/repo.git"), None);
     }
 
     #[test]

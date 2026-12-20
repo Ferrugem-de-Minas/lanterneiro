@@ -3,6 +3,7 @@ use std::sync::{Arc, RwLock};
 
 use crate::db::Db;
 use crate::events::Events;
+use crate::preview::Previews;
 use crate::queue::Queue;
 use crate::settings::Settings;
 
@@ -11,6 +12,7 @@ pub struct Paths {
     pub data_dir: PathBuf,
     pub worktrees_dir: PathBuf,
     pub attachments_dir: PathBuf,
+    pub icons_dir: PathBuf,
 }
 
 /// Estado compartilhado do app, registrado com `app.manage`.
@@ -20,6 +22,7 @@ pub struct AppState {
     pub events: Events,
     pub settings: Arc<RwLock<Settings>>,
     pub queue: Arc<Queue>,
+    pub previews: Previews,
     pub paths: Paths,
 }
 

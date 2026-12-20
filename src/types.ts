@@ -28,6 +28,11 @@ export interface Repo {
   scanEnabled: boolean;
   testCommand: string | null;
   notes: string | null;
+  runCommand: string | null;
+  runFiles: string | null;
+  autoPreview: boolean;
+  company: string | null;
+  icon: string | null;
   lastScanAt: string | null;
   createdAt: string;
 }
@@ -46,6 +51,10 @@ export interface RepoPatch {
   testCommand?: string;
   defaultBranch?: string;
   notes?: string;
+  runCommand?: string;
+  runFiles?: string;
+  autoPreview?: boolean;
+  company?: string;
 }
 
 export interface Finding {
@@ -91,6 +100,7 @@ export interface Job {
   issueUrl: string | null;
   planFirst: boolean;
   baseBranch: string | null;
+  previewPath: string | null;
   findingsBefore: AuditReport | null;
   findingsAfter: AuditReport | null;
   costUsd: number | null;
@@ -112,10 +122,10 @@ export interface Message {
   jobId: number;
   ts: string;
   role: "user" | "agent" | "app";
-  kind: "text" | "plan" | "question" | "tests" | "pr" | "error";
+  kind: "text" | "plan" | "question" | "tests" | "pr" | "preview" | "error" | "review" | "conflict";
   text: string;
   attachments: string[];
-  meta: { questions?: Question[]; ok?: boolean; tail?: string; command?: string; url?: string; draft?: boolean } | null;
+  meta: { questions?: Question[]; ok?: boolean; tail?: string; command?: string; url?: string; draft?: boolean; path?: string; same?: boolean; comments?: string[] } | null;
   handled: boolean;
 }
 
@@ -133,6 +143,43 @@ export interface PrChecks {
   passed: number;
   running: number;
   failed: string[];
+}
+
+export interface PrComment {
+  id: string;
+  author: string;
+  body: string;
+  place: string | null;
+  url: string;
+  createdAt: string;
+}
+
+export type PrState = "open" | "merged" | "closed";
+
+export interface PrInfo {
+  state: PrState;
+  draft: boolean;
+  head: string;
+  base: string;
+  merge: "clean" | "conflict" | "blocked" | "unknown";
+  checks: PrChecks;
+  comments: PrComment[];
+}
+
+export type Version = "before" | "after";
+
+export interface PreviewRun {
+  status: "starting" | "ready" | "done" | "failed";
+  url: string | null;
+  output: string;
+}
+
+export interface Preview {
+  jobId: number;
+  before: PreviewRun | null;
+  after: PreviewRun | null;
+  capturing: boolean;
+  note: string | null;
 }
 
 export interface LogLine {

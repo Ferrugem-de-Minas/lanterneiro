@@ -8,9 +8,11 @@ pub mod env_check;
 pub mod env_path;
 pub mod events;
 pub mod git;
+pub mod icons;
 pub mod models;
 pub mod notify;
 pub mod pipeline;
+pub mod preview;
 pub mod process;
 pub mod prompts;
 pub mod providers;
@@ -29,6 +31,7 @@ use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 use crate::db::Db;
 use crate::events::Events;
+use crate::preview::Previews;
 use crate::queue::Queue;
 use crate::state::{AppState, Paths};
 
@@ -79,8 +82,16 @@ pub fn run() {
             let events = Events::new(handle.clone());
             let shared = Arc::new(RwLock::new(settings.clone()));
             let queue = Queue::new(db.clone(), events.clone(), shared.clone(), worktrees_dir.clone());
-            let state = AppState { db: db.clone(), events, settings: shared, queue: queue.clone(), paths: Paths { attachments_dir: data_dir.join("attachments"), data_dir, worktrees_dir } };
+            let paths = Paths { attachments_dir: data_dir.join("attachments"), icons_dir: data_dir.join("icons"), data_dir, worktrees_dir };
+            let previews = Previews::new(db.clone(), events.clone(), paths.data_dir.join("previews"), paths.attachments_dir.clone());
+            let watcher = previews.clone();
+            queue.on_finished(move |job| {
+                let p = watcher.clone();
+                tauri::async_runtime::spawn(async move { p.after_job(job).await });
+            });
+            let state = AppState { db: db.clone(), events, settings: shared, queue: queue.clone(), previews, paths };
             app.manage(state.clone());
+            icons::fill_missing(&state);
 
             tray::create(&handle, settings.paused)?;
             tray::refresh(&handle, &db);
@@ -96,9 +107,17 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             // Fechar a janela só esconde: o agendador continua na bandeja.
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
+            match event {
+                WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+                WindowEvent::Destroyed => {
+                    if let Some(state) = window.try_state::<AppState>() {
+                        state.previews.window_closed(window.label());
+                    }
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -116,7 +135,19 @@ pub fn run() {
             commands::approve_plan,
             commands::get_diff,
             commands::list_issues,
-            commands::pr_checks,
+            commands::pr_info,
+            commands::merge_pr,
+            commands::resolve_comments,
+            commands::resolve_conflicts,
+            commands::get_preview,
+            commands::start_preview,
+            commands::stop_preview,
+            commands::open_preview,
+            commands::capture_preview,
+            commands::suggest_run,
+            commands::rename_company,
+            commands::repo_icon,
+            commands::set_repo_icon,
             commands::list_jobs,
             commands::get_job,
             commands::get_job_logs,
@@ -134,6 +165,9 @@ pub fn run() {
         .expect("erro ao iniciar o Lanterneiro")
         .run(|app, event| {
             if let RunEvent::Exit = event {
+                if let Some(state) = app.try_state::<AppState>() {
+                    state.previews.kill_now();
+                }
                 updater::install_on_exit(app);
             }
             // Sem janelas visíveis o app continua vivo na bandeja; só sai pelo menu "Sair".

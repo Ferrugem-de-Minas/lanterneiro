@@ -178,7 +178,9 @@ fn timeout(settings: &Settings) -> Duration {
 
 async fn ensure_changes(w: &Work<'_>) -> Result<bool> {
     let ch = git::changes(w.ctx, &w.wt, &w.start.reference).await?;
-    if ch.files.len() > w.settings.max_changed_files {
+    // Trazer a branch padrão soma os arquivos dela, que não são deste pedido.
+    let merging = git::merging(&w.wt).await;
+    if ch.files.len() > w.settings.max_changed_files && !merging {
         bail!(
             "{} arquivos alterados excede o limite de {} (falta .gitignore para pastas geradas?)",
             ch.files.len(),
@@ -188,7 +190,7 @@ async fn ensure_changes(w: &Work<'_>) -> Result<bool> {
     if !ch.is_empty() {
         w.ctx.info(format!("{} arquivo(s) alterado(s).", ch.files.len()));
     }
-    Ok(!ch.is_empty())
+    Ok(!ch.is_empty() || merging)
 }
 
 async fn vuln_flow(w: &Work<'_>) -> Result<Outcome> {
@@ -308,9 +310,17 @@ async fn request_flow(w: &Work<'_>) -> Result<Outcome> {
     let mut attempt = 1;
     let test = loop {
         ctx.check_cancel()?;
-        if let Some(p) = prompt.take() {
+        if let Some(mut p) = prompt.take() {
+            if pending.iter().any(|m| m.kind == "conflict") {
+                ctx.stage("preparando");
+                let files = git::start_merge(ctx, &w.wt, &w.base).await?;
+                p.push_str(&prompts::merging(&w.base, &files));
+            }
             ctx.stage(if w.job.plan_first { "planejando" } else { "trabalhando" });
             report = talk(w, p, &pending, w.job.plan_first).await?;
+            if let Some(path) = preview_path(&report.preview_path) {
+                ctx.update(|j| j.preview_path = Some(path))?;
+            }
             let asked = (!report.questions.is_empty()).then(|| serde_json::json!({ "questions": report.questions }));
             // Se o trabalho já foi feito, a dúvida não segura o PR: aparece junto da resposta.
             if asked.is_some() && !report.changes_made && !w.job.plan_first {
@@ -331,6 +341,15 @@ async fn request_flow(w: &Work<'_>) -> Result<Outcome> {
         pending = ctx.db.pending_messages(w.job.id)?;
         if !pending.is_empty() {
             prompt = Some(prompts::follow_up(&pending, false));
+            continue;
+        }
+        let left = git::unresolved(&w.wt).await?;
+        if !left.is_empty() {
+            if attempt > w.settings.max_fix_attempts {
+                bail!("ainda há conflitos em: {}", left.join(", "));
+            }
+            attempt += 1;
+            prompt = Some(prompts::merging(&w.base, &left));
             continue;
         }
         let changed = ensure_changes(w).await?;
@@ -387,11 +406,19 @@ async fn request_flow(w: &Work<'_>) -> Result<Outcome> {
     Ok(out)
 }
 
+/// Só um caminho dentro do próprio projeto; qualquer outra coisa é descartada.
+fn preview_path(raw: &str) -> Option<String> {
+    let p = raw.trim();
+    let ok = p.starts_with('/') && !p.starts_with("//") && p.len() <= 300 && !p.contains(|c: char| c.is_whitespace() || c.is_control() || c == '\\');
+    ok.then(|| p.to_string())
+}
+
 fn current_pr(w: &Work<'_>) -> Result<Option<String>> {
     Ok(w.ctx.db.get_job(w.job.id)?.pr_url)
 }
 
-/// Commit, push e PR. Nunca faz merge e nunca escreve na branch padrão.
+/// Commit, push e PR. Não aprova nada: juntar na branch padrão é um comando
+/// separado, que só a sua confirmação na interface dispara.
 async fn finalize(
     w: &Work<'_>,
     report: &ClaudeReport,
@@ -497,6 +524,15 @@ case "$*" in *"--resume sumiu"*) echo 'No conversation found with session ID: su
 if has 'PLAN ONLY'; then
   case "$*" in *"--permission-mode default"*) ;; *) exit 9;; esac
   answer '{"pr_title":"","pr_body":"","changes_made":false,"reply":"Plano"}'
+fi
+if has 'have conflict markers'; then
+  if has 'NAO RESOLVA'; then answer '{"pr_title":"x","pr_body":"b","changes_made":true}'; fi
+  printf 'jinja2 2.4.1 e 3\n' > poetry.lock
+  answer '{"pr_title":"fix: resolve conflito","pr_body":"b","changes_made":true,"reply":"Resolvi","preview_path":"/agenda"}'
+fi
+if has 'review_comments'; then
+  echo revisado > revisado.txt
+  answer '{"pr_title":"fix: revisão","pr_body":"b","changes_made":true,"reply":"Ajustei","preview_path":"//evil.com"}'
 fi
 if has 'AJUSTE'; then
   echo ajuste > ajuste.txt
@@ -652,6 +688,44 @@ fi
         let patch = db.patch(job.id).unwrap().unwrap();
         assert!(patch.contains("hello.txt") && patch.contains("ajuste.txt"), "{patch}");
         assert_eq!(sh(root, "git --git-dir remote.git rev-list --count main"), "1");
+    }
+
+    /// A branch padrão mudou o mesmo trecho: o app traz, o Claude resolve e o
+    /// commit junta as duas histórias. Depois, um comentário de revisão.
+    #[tokio::test]
+    async fn conflicts_and_review_comments() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let (db, repo, mut settings, work) = setup(root).await;
+        settings.max_fix_attempts = 1;
+        let wt_dir = root.join("worktrees");
+        let job = db
+            .insert_job(&NewJob { repo_id: repo.id, kind: JobKind::Feature, trigger: Trigger::Request, title: "Olá".into(), description: None, issue_url: None, plan_first: false })
+            .unwrap();
+        db.add_message(job.id, "user", "text", "Olá", &[], None).unwrap();
+        go(&db, &settings, &repo, job.id, &wt_dir).await.unwrap();
+        let branch = db.get_job(job.id).unwrap().branch.unwrap();
+        sh(&work, &format!("git fetch -q && git switch -q {branch} && printf 'jinja2 3\\n' > poetry.lock && git commit -qam pedido && git push -q origin {branch}"));
+        sh(&work, "git switch -q main && printf 'jinja2 2.4.1 novo\\n' > poetry.lock && echo x > outro.txt && git add -A && git commit -qm main && git push -q origin main");
+        sh(&work, &format!("git branch -qD {branch}"));
+
+        db.add_message(job.id, "user", "conflict", "NAO RESOLVA", &[], None).unwrap();
+        let e = go(&db, &settings, &repo, job.id, &wt_dir).await;
+        // Na segunda rodada o texto do pedido não vai mais junto, então o Claude falso resolve.
+        e.unwrap();
+        let git = |a: &str| sh(root, &format!("git --git-dir remote.git {a}"));
+        assert_eq!(git(&format!("show {branch}:poetry.lock")), "jinja2 2.4.1 e 3");
+        assert_eq!(git(&format!("show {branch}:outro.txt")), "x");
+        assert_eq!(git(&format!("merge-base main {branch}")), git("rev-parse main"), "o conflito acabou de verdade");
+        let patch = db.patch(job.id).unwrap().unwrap();
+        assert!(patch.contains("hello.txt") && !patch.contains("outro.txt"), "{patch}");
+        assert_eq!(db.get_job(job.id).unwrap().preview_path.as_deref(), Some("/agenda"));
+
+        db.add_message(job.id, "user", "review", "ana em a.ts:1:\nfaltou", &[], None).unwrap();
+        go(&db, &settings, &repo, job.id, &wt_dir).await.unwrap();
+        assert!(git(&format!("show {branch}:revisado.txt")).contains("revisado"));
+        assert_eq!(db.get_job(job.id).unwrap().preview_path.as_deref(), Some("/agenda"), "endereço de fora do projeto é recusado");
+        assert_eq!(git("rev-list --count main"), "2");
     }
 
     /// Com o Claude Code de verdade: `cargo test real_claude -- --ignored --nocapture`.

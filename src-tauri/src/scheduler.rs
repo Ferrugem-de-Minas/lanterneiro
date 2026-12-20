@@ -90,7 +90,6 @@ fn schedule_scans(state: &AppState) {
 /// Atualiza o estado dos PRs abertos (merge/fechamento feitos por você).
 async fn watch_prs(state: &AppState) {
     let jobs = state.db.jobs_with_status(JobStatus::PrOpen).unwrap_or_default();
-    let mut changed = false;
     for job in jobs {
         let (Some(url), Ok(repo)) = (job.pr_url.clone(), state.db.get_repo(job.repo_id)) else { continue };
         let Some(cli) = providers::cli_for(repo.provider) else { continue };
@@ -100,26 +99,34 @@ async fn watch_prs(state: &AppState) {
         match providers::pr_state(repo.provider, &PathBuf::from(&repo.path), &url).await {
             Ok(PrState::Open) => {}
             Ok(s) => {
-                // Uma nova mensagem pode ter posto o pedido de volta na fila durante a consulta.
-                if state.db.get_job(job.id).map_or(true, |j| j.status != JobStatus::PrOpen) {
-                    continue;
-                }
-                let status = if s == PrState::Merged { JobStatus::Merged } else { JobStatus::Closed };
-                if let Ok(j) = state.db.update_job(job.id, |j| j.status = status) {
-                    let _ = state.db.append_log(job.id, "info", &format!("PR {}.", if status == JobStatus::Merged { "mergeado" } else { "fechado" }));
-                    state.events.job_updated(&j);
-                    changed = true;
+                if resolve(state, job.id, s) {
+                    state.previews.clean(&PathBuf::from(&repo.path), job.id).await;
                 }
             }
             Err(e) => log::warn!("não foi possível consultar {url}: {e:#}"),
         }
     }
-    if changed {
-        state.events.repos_changed();
-        if let Some(app) = state.events.app() {
-            crate::tray::refresh(app, &state.db);
-        }
+}
+
+/// O PR foi aceito ou fechado. Devolve `false` se o pedido já tinha mudado de estado.
+pub fn resolve(state: &AppState, job: i64, pr: PrState) -> bool {
+    // Uma nova mensagem pode ter posto o pedido de volta na fila durante a consulta.
+    if state.db.get_job(job).map_or(true, |j| j.status != JobStatus::PrOpen) {
+        return false;
     }
+    let status = if pr == PrState::Merged { JobStatus::Merged } else { JobStatus::Closed };
+    let update = state.db.update_job(job, |j| {
+        j.status = status;
+        j.finished_at = Some(Utc::now());
+    });
+    let Ok(j) = update else { return false };
+    let _ = state.db.append_log(job, "info", &format!("PR {}.", if status == JobStatus::Merged { "mergeado" } else { "fechado" }));
+    state.events.job_updated(&j);
+    state.events.repos_changed();
+    if let Some(app) = state.events.app() {
+        crate::tray::refresh(app, &state.db);
+    }
+    true
 }
 
 /// Remove worktrees de jobs com falha depois do prazo de inspeção.

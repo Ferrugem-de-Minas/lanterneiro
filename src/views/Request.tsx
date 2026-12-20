@@ -4,24 +4,29 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { parseDiff, toStep, todosOf, trail, type DiffFile, type Step } from "../activity";
 import { api, errorText, events } from "../api";
 import type { Navigate } from "../App";
+import { Options } from "../components/Answer";
+import { Approve, blockReason } from "../components/Approve";
 import { Thumb, useAttachments } from "../components/Attachments";
 import { Diff } from "../components/Diff";
 import { Findings } from "../components/Findings";
 import { Lantern } from "../components/Lantern";
 import { Markdown } from "../components/Markdown";
-import { StatusBadge, toast } from "../components/ui";
+import { RepoIcon } from "../components/RepoIcon";
+import { Result } from "../components/Result";
+import { Icon, StatusBadge, toast } from "../components/ui";
 import { fmtDate, fmtDuration, fmtTime, KIND_LABEL } from "../format";
-import { useLogs, useMessages, useTick } from "../hooks";
-import type { Job, LogLine, Message, PrChecks } from "../types";
+import { useLogs, useMessages, usePrInfo, useTick } from "../hooks";
+import type { Job, LogLine, Message, PrComment, RepoView } from "../types";
 
 const fail = (e: unknown) => toast(errorText(e), "bad");
 
-export function RequestView({ id, nav }: { id: number; nav: Navigate }) {
+export function RequestView({ id, nav, repos }: { id: number; nav: Navigate; repos: RepoView[] }) {
   const [job, setJob] = useState<Job | null>(null);
   const { messages, reload } = useMessages(id);
   const logs = useLogs(id);
-  const [tab, setTab] = useState<"now" | "diff">("now");
+  const [tab, setTab] = useState<"result" | "diff" | "now">("now");
   const [files, setFiles] = useState<DiffFile[] | null>(null);
+  const { info, error: infoError, reload: reloadInfo } = usePrInfo(job);
 
   useEffect(() => {
     api.getJob(id).then(setJob).catch(fail);
@@ -55,13 +60,17 @@ export function RequestView({ id, nav }: { id: number; nav: Navigate }) {
   // Terminou enquanto você olhava: mostra o resultado.
   const before = useRef(status);
   useEffect(() => {
-    if (before.current === "running" && status === "pr_open") setTab("diff");
-    else if (before.current === undefined && (status === "pr_open" || status === "merged")) setTab("diff");
+    if (!status) return;
+    const done = ["pr_open", "pushed", "merged"].includes(status);
+    if (done && (before.current === undefined || before.current === "running")) setTab("result");
+    else if (status === "running" && before.current) setTab("now");
     before.current = status;
   }, [status]);
 
   if (!job) return <p className="muted">Carregando…</p>;
 
+  const repo = repos.find((r) => r.id === job.repoId);
+  const reviewable = ["pr_open", "pushed", "merged", "closed"].includes(job.status);
   const scan = job.kind === "vuln_scan";
   const active = job.status === "queued" || running;
   const act = (p: Promise<unknown>) => p.catch(fail);
@@ -76,15 +85,14 @@ export function RequestView({ id, nav }: { id: number; nav: Navigate }) {
       <header className="request-head">
         <div>
           <p className="crumbs">
-            <button className="link" onClick={() => nav({ view: "repo", id: job.repoId })}>{job.repoName}</button>
+            <button className="crumb-repo" onClick={() => nav({ view: "repo", id: job.repoId })}>{repo && <RepoIcon repo={repo} size={20} />}{job.repoName}</button>
             <span>{KIND_LABEL[job.kind]}</span>
             {job.issueUrl && <button className="link" onClick={() => openUrl(job.issueUrl!)}>Issue #{job.issueUrl.split("/").pop()}</button>}
           </p>
           <h1>{job.title}</h1>
           <div className="row gap wrap">
             <StatusBadge status={job.status} stage={job.stage} />
-            {job.prDraft && job.status === "pr_open" && <span className="badge badge-warn">rascunho: testes falhando</span>}
-            {job.prUrl && <Checks job={job} />}
+            {job.status === "pr_open" && info && blockReason(info) && <span className="badge badge-warn">{blockReason(info)}</span>}
           </div>
         </div>
         <div className="actions">
@@ -94,43 +102,28 @@ export function RequestView({ id, nav }: { id: number; nav: Navigate }) {
             <button className="btn" onClick={() => act(api.retryJob(id).then((j) => j.id !== id && nav({ view: "job", id: j.id })))}>Tentar de novo</button>
           )}
           {!active && <button className="btn btn-ghost" onClick={remove}>Apagar</button>}
-          {job.prUrl && <button className="btn btn-primary" onClick={() => openUrl(job.prUrl!)}>{job.status === "pr_open" ? "Abrir PR para aprovar" : "Ver PR"}</button>}
+          {job.prUrl && <button className="btn" onClick={() => openUrl(job.prUrl!)}>Ver PR <Icon name="open" /></button>}
+          {job.status === "pr_open" && <Approve job={job} repo={repo} info={info} reload={reloadInfo} />}
         </div>
       </header>
 
-      <div className="split">
-        {scan ? <ScanResult job={job} /> : <Chat job={job} messages={messages} reload={reload} />}
+      <div className={job.status === "waiting_user" ? "split is-talk" : "split"}>
+        {scan ? <ScanResult job={job} /> : <Chat job={job} messages={messages} reload={reload} comments={info?.comments ?? []} />}
         <aside className="side">
           <div className="tabs" role="tablist">
-            <button role="tab" aria-selected={tab === "now"} className={tab === "now" ? "tab active" : "tab"} onClick={() => setTab("now")}>Andamento</button>
-            <button role="tab" aria-selected={tab === "diff"} className={tab === "diff" ? "tab active" : "tab"} onClick={() => setTab("diff")}>
-              Mudanças {!!files?.length && <span className="count">{files.length}</span>}
-            </button>
+            {([["result", "Resultado"], ["diff", "Código"], ["now", "Andamento"]] as const).filter(([t]) => t !== "result" || reviewable).map(([t, label]) => (
+              <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "tab active" : "tab"} onClick={() => setTab(t)}>
+                {label} {t === "diff" && !!files?.length && <span className="count">{files.length}</span>}
+              </button>
+            ))}
           </div>
-          {tab === "now" ? <Progress job={job} logs={logs} /> : <Changes files={files} running={running} />}
+          {tab === "result" && reviewable
+            ? <Result job={job} repo={repo} messages={messages} info={info} infoError={infoError} />
+            : tab === "diff" ? <Changes files={files} running={running} /> : <Progress job={job} logs={logs} />}
         </aside>
       </div>
     </section>
   );
-}
-
-function Checks({ job }: { job: Job }) {
-  const [c, setC] = useState<PrChecks | null>(null);
-  useEffect(() => {
-    if (job.status !== "pr_open") return setC(null);
-    let alive = true;
-    const load = () => api.prChecks(job.id).then((x) => alive && setC(x)).catch(() => {});
-    load();
-    const t = setInterval(load, 30_000);
-    return () => {
-      alive = false;
-      clearInterval(t);
-    };
-  }, [job.id, job.status, job.finishedAt]);
-  if (!c || c.passed + c.running + c.failed.length === 0) return null;
-  if (c.failed.length) return <span className="badge badge-bad" title={c.failed.join(", ")}>No servidor: {c.failed.length} verificação(ões) falharam</span>;
-  if (c.running) return <span className="badge">No servidor: verificando</span>;
-  return <span className="badge badge-good">No servidor: tudo passou</span>;
 }
 
 function Changes({ files, running }: { files: DiffFile[] | null; running: boolean }) {
@@ -215,7 +208,9 @@ function ScanResult({ job }: { job: Job }) {
   );
 }
 
-function Chat({ job, messages, reload }: { job: Job; messages: Message[]; reload: () => void }) {
+type Entry = { ts: string; m?: Message; c?: PrComment };
+
+function Chat({ job, messages, reload, comments }: { job: Job; messages: Message[]; reload: () => void; comments: PrComment[] }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const files = useAttachments();
@@ -224,10 +219,17 @@ function Chat({ job, messages, reload }: { job: Job; messages: Message[]; reload
   const running = job.status === "running";
   const last = messages.at(-1);
   const lastAgent = last?.role === "user" ? undefined : messages.filter((m) => m.role === "agent").at(-1);
+  const questions = job.status === "queued" || running ? [] : lastAgent?.meta?.questions ?? [];
+  const sent = new Set(messages.flatMap((m) => m.meta?.comments ?? []));
+  const fresh = comments.filter((c) => !sent.has(c.id));
+  const list: Entry[] = [
+    ...messages.filter((m) => m.kind !== "preview").map((m) => ({ ts: m.ts, m })),
+    ...comments.map((c) => ({ ts: c.createdAt, c })),
+  ].sort((a, b) => new Date(a.ts).getTime() - new Date(b.ts).getTime());
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
-  }, [messages.length, running]);
+  }, [list.length, running]);
 
   async function send(value = text) {
     if (sending || (!value.trim() && !files.paths.length)) return;
@@ -258,12 +260,17 @@ function Chat({ job, messages, reload }: { job: Job; messages: Message[]; reload
   return (
     <div className="chat">
       <div className="talk">
-        {messages.map((m) => (
-          <Bubble key={m.id} m={m} running={running} onAnswer={m === lastAgent && job.status !== "queued" && !running ? (a) => {
-            setText((t) => (t.trim() ? `${t.trim()}\n${a}` : a));
-            area.current?.focus();
-          } : undefined} />
-        ))}
+        <div className="talk-space" />
+        {list.map(({ m, c }) => (m ? <Bubble key={m.id} m={m} running={running} quiet={m === lastAgent && questions.length > 0} /> : <Comment key={c!.id} c={c!} />))}
+        {questions.length > 0 && <div className="asked"><Options questions={questions} text={text} onPick={(t) => {
+          setText(t);
+          area.current?.focus();
+        }} /></div>}
+        {fresh.length > 0 && !running && job.status === "pr_open" && (
+          <button className="btn approve" onClick={() => api.resolveComments(job.id, fresh).then(reload).catch(fail)}>
+            {fresh.length === 1 ? "Pedir ao Claude para resolver o comentário" : `Pedir ao Claude para resolver os ${fresh.length} comentários`}
+          </button>
+        )}
         {plan && <button className="btn btn-primary approve" onClick={() => api.approvePlan(job.id).then(reload).catch(fail)}>Aprovar e começar</button>}
         {running && <div className="typing"><Lantern lit size={26} /> {job.stage === "testando" ? "Rodando os testes do projeto" : job.planFirst ? "Estudando o projeto para montar o plano" : "Trabalhando no seu pedido"}</div>}
         {job.status === "queued" && <div className="typing"><Lantern lit={false} size={26} /> Na fila, começa assim que houver vaga</div>}
@@ -295,7 +302,19 @@ function Chat({ job, messages, reload }: { job: Job; messages: Message[]; reload
   );
 }
 
-function Bubble({ m, running, onAnswer }: { m: Message; running: boolean; onAnswer?: (a: string) => void }) {
+/** Comentário de revisão feito no PR, no site. */
+function Comment({ c }: { c: PrComment }) {
+  return (
+    <div className="bubble comment">
+      <strong className="bubble-tag">{c.author} comentou no PR</strong>
+      {c.place && <code className="comment-place">{c.place}</code>}
+      <Markdown text={c.body} />
+      <time title={fmtDate(c.createdAt)}><button className="link" onClick={() => openUrl(c.url)}>Ver no PR</button></time>
+    </div>
+  );
+}
+
+function Bubble({ m, running, quiet }: { m: Message; running: boolean; quiet?: boolean }) {
   if (m.role === "app") {
     const tone = m.kind === "error" || m.meta?.ok === false ? "bad" : m.kind === "tests" ? "good" : "";
     return (
@@ -311,16 +330,9 @@ function Bubble({ m, running, onAnswer }: { m: Message; running: boolean; onAnsw
   return (
     <div className={you ? "bubble you" : "bubble"}>
       {m.kind === "plan" && <strong className="bubble-tag">Plano</strong>}
-      {you ? <p className="pre">{m.text}</p> : <Markdown text={m.text} />}
+      {m.kind === "review" ? <p>Resolva os comentários do PR.</p> : you ? <p className="pre">{m.text}</p> : <Markdown text={m.text} />}
       {m.attachments.length > 0 && <div className="thumbs">{m.attachments.map((a) => <Thumb key={a} path={a} />)}</div>}
-      {m.meta?.questions?.map((q, i) => (
-        <div key={i} className="question">
-          <p><strong>{q.question}</strong></p>
-          <div className="row gap wrap">{q.options.map((o) => (
-            <button key={o} className="btn btn-small" disabled={!onAnswer} onClick={() => onAnswer?.(m.meta!.questions!.length > 1 ? `${q.question} ${o}` : o)}>{o}</button>
-          ))}</div>
-        </div>
-      ))}
+      {!quiet && m.meta?.questions?.map((q) => <p key={q.question}><strong>{q.question}</strong></p>)}
       <time title={fmtDate(m.ts)}>{you && !m.handled ? (running ? "esperando o Claude ler" : "na fila") : fmtTime(m.ts).slice(0, 5)}</time>
     </div>
   );
