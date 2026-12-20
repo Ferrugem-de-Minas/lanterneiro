@@ -29,6 +29,12 @@ struct RunningJob {
     cancel: CancellationToken,
 }
 
+/// Primeira fala da conversa, gravada antes de o pedido poder começar.
+pub struct FirstMessage {
+    pub text: String,
+    pub attachments: Vec<String>,
+}
+
 pub struct Queue {
     db: Db,
     events: Events,
@@ -85,6 +91,19 @@ impl Queue {
 
     pub fn enqueue(&self, new: NewJob) -> Result<Job> {
         let job = self.db.insert_job(&new)?;
+        self.announce(&new, job)
+    }
+
+    pub fn enqueue_request(&self, new: NewJob, first: FirstMessage) -> Result<Job> {
+        // O despachante precisa do mesmo lock para escolher o próximo job.
+        let running = self.running();
+        let job = self.db.insert_job(&new)?;
+        self.db.add_message(job.id, "user", "text", &first.text, &first.attachments, None)?;
+        drop(running);
+        self.announce(&new, job)
+    }
+
+    fn announce(&self, new: &NewJob, job: Job) -> Result<Job> {
         self.db.append_log(job.id, "info", &format!("Job criado ({}).", new.trigger))?;
         self.events.job_updated(&job);
         self.events.repos_changed();
@@ -104,6 +123,8 @@ impl Queue {
             trigger,
             title: format!("Varredura de vulnerabilidades — {}", Utc::now().format("%d/%m/%Y")),
             description: None,
+            issue_url: None,
+            plan_first: false,
         })?;
         Ok(Some(job))
     }
@@ -122,6 +143,7 @@ impl Queue {
             }
         }
         let max = self.settings().max_concurrent_jobs.max(1);
+        let mut running = self.running();
         let jobs = match self.db.runnable_jobs(now) {
             Ok(j) => j,
             Err(e) => {
@@ -129,7 +151,6 @@ impl Queue {
                 return;
             }
         };
-        let mut running = self.running();
         for job in jobs {
             if running.len() >= max {
                 break;
@@ -175,6 +196,24 @@ impl Queue {
             Err(e) => Err(e),
         };
         self.complete(&ctx, &job, &settings, result);
+        // Mensagem que chegou no instante em que a rodada terminava.
+        let late = self.db.get_job(job.id).is_ok_and(|j| {
+            matches!(j.status, JobStatus::WaitingUser | JobStatus::PrOpen | JobStatus::Pushed)
+                && self.db.pending_messages(j.id).is_ok_and(|m| !m.is_empty())
+        });
+        if late {
+            let _ = self.resume(job.id);
+        }
+    }
+
+    /// Continua um pedido parado (nova mensagem, plano aprovado ou nova tentativa).
+    pub fn resume(&self, job_id: i64) -> Result<Job> {
+        self.db.requeue(job_id)?;
+        let job = self.db.get_job(job_id)?;
+        self.events.job_updated(&job);
+        self.events.repos_changed();
+        self.kick();
+        Ok(job)
     }
 
     fn complete(&self, ctx: &JobCtx, job: &Job, settings: &Settings, result: Result<Outcome>) {
@@ -217,6 +256,20 @@ impl Queue {
                     j.summary = Some(summary);
                 })
             }
+            Ok(Outcome::Waiting { summary }) => {
+                notify::send(app, &format!("{repo}: o Claude espera você"), &format!("{}\n{summary}", job.title));
+                ctx.update(|j| {
+                    j.status = JobStatus::WaitingUser;
+                    j.summary = Some(summary);
+                })
+            }
+            Ok(Outcome::Replied { summary }) => {
+                notify::send(app, &format!("{repo}: o Claude respondeu"), &job.title);
+                ctx.update(|j| {
+                    j.status = JobStatus::PrOpen;
+                    j.summary = Some(summary);
+                })
+            }
             Err(e) if e.downcast_ref::<Cancelled>().is_some() || ctx.cancel.is_cancelled() => {
                 if self.shutting_down.load(Ordering::SeqCst) {
                     // Encerramento do app: volta para a fila e retoma na próxima abertura.
@@ -248,6 +301,9 @@ impl Queue {
             Err(e) => {
                 let msg = format!("{e:#}");
                 ctx.log("error", &msg);
+                if job.kind != JobKind::VulnScan {
+                    ctx.say("app", "error", &msg, None);
+                }
                 notify::send(app, &format!("{repo}: falha em {}", job.kind.label_pt().to_lowercase()), &crate::events::truncate(&msg, 200));
                 ctx.update(|j| {
                     j.status = JobStatus::Failed;
@@ -276,12 +332,12 @@ impl Queue {
             return Ok(true);
         }
         let job = self.db.get_job(job_id)?;
-        if job.status == JobStatus::Queued {
+        if matches!(job.status, JobStatus::Queued | JobStatus::WaitingUser) {
             let j = self.db.update_job(job_id, |j| {
                 j.status = JobStatus::Cancelled;
                 j.finished_at = Some(Utc::now());
             })?;
-            self.db.append_log(job_id, "warn", "Removido da fila.")?;
+            self.db.append_log(job_id, "warn", "Cancelado.")?;
             self.events.job_updated(&j);
             self.events.repos_changed();
             return Ok(true);

@@ -79,7 +79,7 @@ pub fn run() {
             let events = Events::new(handle.clone());
             let shared = Arc::new(RwLock::new(settings.clone()));
             let queue = Queue::new(db.clone(), events.clone(), shared.clone(), worktrees_dir.clone());
-            let state = AppState { db: db.clone(), events, settings: shared, queue: queue.clone(), paths: Paths { data_dir, worktrees_dir } };
+            let state = AppState { db: db.clone(), events, settings: shared, queue: queue.clone(), paths: Paths { attachments_dir: data_dir.join("attachments"), data_dir, worktrees_dir } };
             app.manage(state.clone());
 
             tray::create(&handle, settings.paused)?;
@@ -109,6 +109,14 @@ pub fn run() {
             commands::scan_repo,
             commands::scan_all,
             commands::create_request,
+            commands::save_attachment,
+            commands::read_attachment,
+            commands::get_messages,
+            commands::send_message,
+            commands::approve_plan,
+            commands::get_diff,
+            commands::list_issues,
+            commands::pr_checks,
             commands::list_jobs,
             commands::get_job,
             commands::get_job_logs,

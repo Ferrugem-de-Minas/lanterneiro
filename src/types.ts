@@ -5,6 +5,7 @@ export type JobKind = "vuln_scan" | "feature" | "bugfix";
 export type JobStatus =
   | "queued"
   | "running"
+  | "waiting_user"
   | "clean"
   | "pr_open"
   | "pushed"
@@ -87,6 +88,9 @@ export interface Job {
   prDraft: boolean;
   summary: string | null;
   error: string | null;
+  issueUrl: string | null;
+  planFirst: boolean;
+  baseBranch: string | null;
   findingsBefore: AuditReport | null;
   findingsAfter: AuditReport | null;
   costUsd: number | null;
@@ -96,6 +100,39 @@ export interface Job {
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
+}
+
+export interface Question {
+  question: string;
+  options: string[];
+}
+
+export interface Message {
+  id: number;
+  jobId: number;
+  ts: string;
+  role: "user" | "agent" | "app";
+  kind: "text" | "plan" | "question" | "tests" | "pr" | "error";
+  text: string;
+  attachments: string[];
+  meta: { questions?: Question[]; ok?: boolean; tail?: string; command?: string; url?: string; draft?: boolean } | null;
+  handled: boolean;
+}
+
+export interface Issue {
+  number: number;
+  title: string;
+  body: string;
+  url: string;
+  author: string;
+  labels: string[];
+  createdAt: string;
+}
+
+export interface PrChecks {
+  passed: number;
+  running: number;
+  failed: string[];
 }
 
 export interface LogLine {

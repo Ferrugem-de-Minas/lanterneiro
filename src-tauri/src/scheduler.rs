@@ -47,7 +47,7 @@ pub fn start(state: AppState) {
         let mut tick: u64 = 0;
         loop {
             schedule_scans(&state);
-            if tick.is_multiple_of(30) {
+            if tick.is_multiple_of(5) {
                 watch_prs(&state).await;
             }
             if tick.is_multiple_of(360) {
@@ -100,6 +100,10 @@ async fn watch_prs(state: &AppState) {
         match providers::pr_state(repo.provider, &PathBuf::from(&repo.path), &url).await {
             Ok(PrState::Open) => {}
             Ok(s) => {
+                // Uma nova mensagem pode ter posto o pedido de volta na fila durante a consulta.
+                if state.db.get_job(job.id).map_or(true, |j| j.status != JobStatus::PrOpen) {
+                    continue;
+                }
                 let status = if s == PrState::Merged { JobStatus::Merged } else { JobStatus::Closed };
                 if let Ok(j) = state.db.update_job(job.id, |j| j.status = status) {
                     let _ = state.db.append_log(job.id, "info", &format!("PR {}.", if status == JobStatus::Merged { "mergeado" } else { "fechado" }));
@@ -122,7 +126,8 @@ async fn watch_prs(state: &AppState) {
 async fn housekeeping(state: &AppState) {
     let days = state.settings().keep_failed_worktrees_days as i64;
     let limit = Utc::now() - chrono::Duration::days(days);
-    for job in state.db.jobs_with_status(JobStatus::Failed).unwrap_or_default() {
+    let stopped = [JobStatus::Failed, JobStatus::Cancelled].into_iter().flat_map(|s| state.db.jobs_with_status(s).unwrap_or_default());
+    for job in stopped {
         let (Some(wt), Some(done)) = (job.worktree_path.clone(), job.finished_at) else { continue };
         if done > limit || state.queue.has_running_for_repo(job.repo_id) {
             continue;

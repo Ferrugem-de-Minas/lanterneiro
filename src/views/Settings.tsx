@@ -51,7 +51,7 @@ export function SettingsView() {
       <header className="page-head">
         <div>
           <h1>Configurações</h1>
-          <p className="muted">Valem para todos os repositórios.</p>
+          <p className="muted">Valem para todos os projetos.</p>
         </div>
         <div className="actions">
           <button className="btn btn-primary" onClick={save}>
@@ -62,7 +62,7 @@ export function SettingsView() {
 
       <div className="grid-2">
         <div className="card">
-          <h3>Agenda</h3>
+          <h3>Aplicativo e segurança</h3>
           <Toggle
             checked={!!autostart}
             onChange={(v) =>
@@ -73,9 +73,9 @@ export function SettingsView() {
             }
             label="Iniciar junto com o computador (fica na bandeja)"
           />
-          <Toggle checked={s.paused} onChange={(v) => set("paused", v)} label="Pausar varreduras automáticas" />
+          <Toggle checked={s.paused} onChange={(v) => set("paused", v)} label="Pausar as verificações de segurança automáticas" />
           <div className="row gap">
-            <Field label="Dia da varredura semanal">
+            <Field label="Dia da verificação de segurança">
               <select className="input" value={s.scanWeekday} onChange={(e) => set("scanWeekday", num(e.target.value))}>
                 {WEEKDAYS.map((d, i) => (
                   <option key={d} value={i}>
@@ -94,8 +94,8 @@ export function SettingsView() {
               </select>
             </Field>
           </div>
-          <p className="muted small">Se o computador estiver desligado nesse horário, a varredura roda assim que o app abrir.</p>
-          <Field label="Jobs em paralelo" hint="Cada job usa a sua assinatura do Claude; valores altos esgotam o limite mais rápido.">
+          <p className="muted small">Se o computador estiver desligado nesse horário, a verificação roda assim que o app abrir.</p>
+          <Field label="Pedidos ao mesmo tempo" hint="Um por projeto. Cada pedido usa a sua assinatura do Claude; valores altos esgotam o limite mais rápido.">
             <input className="input" type="number" min={1} max={8} value={s.maxConcurrentJobs} onChange={(e) => set("maxConcurrentJobs", num(e.target.value))} />
           </Field>
           <Field label="Severidade mínima para corrigir">

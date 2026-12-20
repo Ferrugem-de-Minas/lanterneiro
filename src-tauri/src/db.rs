@@ -71,8 +71,31 @@ CREATE TABLE settings (
 );
 "#;
 
+/// Conversa de cada pedido, plano antes de começar, issue de origem e mudanças guardadas.
+const SCHEMA_V2: &str = r#"
+CREATE TABLE messages (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id       INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    ts           TEXT NOT NULL,
+    role         TEXT NOT NULL,
+    kind         TEXT NOT NULL,
+    text         TEXT NOT NULL,
+    attachments  TEXT NOT NULL DEFAULT '[]',
+    meta         TEXT,
+    handled      INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX idx_messages_job ON messages(job_id, id);
+ALTER TABLE jobs ADD COLUMN issue_url TEXT;
+ALTER TABLE jobs ADD COLUMN plan_first INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE jobs ADD COLUMN base_branch TEXT;
+ALTER TABLE jobs ADD COLUMN patch TEXT;
+INSERT INTO messages(job_id, ts, role, kind, text)
+    SELECT id, created_at, 'user', 'text', title || COALESCE(char(10) || char(10) || description, '')
+    FROM jobs WHERE kind <> 'vuln_scan';
+"#;
+
 /// Migrações em ordem; o índice + 1 é a `user_version` resultante.
-const MIGRATIONS: &[&str] = &[SCHEMA_V1];
+const MIGRATIONS: &[&str] = &[SCHEMA_V1, SCHEMA_V2];
 
 #[derive(Clone)]
 pub struct Db(Arc<Mutex<Connection>>);
@@ -80,7 +103,7 @@ pub struct Db(Arc<Mutex<Connection>>);
 const JOB_COLUMNS: &str = "j.id, j.repo_id, r.name, j.kind, j.status, j.stage, j.trigger, j.title, \
      j.description, j.branch, j.worktree_path, j.pr_url, j.pr_draft, j.summary, j.error, \
      j.findings_before, j.findings_after, j.cost_usd, j.session_id, j.restarts, j.not_before, \
-     j.created_at, j.started_at, j.finished_at";
+     j.created_at, j.started_at, j.finished_at, j.issue_url, j.plan_first, j.base_branch";
 
 const REPO_COLUMNS: &str = "id, name, path, remote_url, provider, default_branch, enabled, \
      scan_enabled, test_command, notes, last_scan_at, created_at";
@@ -197,8 +220,9 @@ impl Db {
         let id = {
             let conn = self.conn();
             conn.execute(
-                "INSERT INTO repos(name, path, remote_url, provider, default_branch, test_command, created_at)
-                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                // A varredura de segurança é opcional: começa desligada em cada projeto.
+                "INSERT INTO repos(name, path, remote_url, provider, default_branch, test_command, created_at, scan_enabled)
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, 0)",
                 params![name, path, remote_url, provider.as_str(), default_branch, test_command, Utc::now()],
             )?;
             conn.last_insert_rowid()
@@ -313,6 +337,9 @@ impl Db {
             created_at: r.get(21)?,
             started_at: r.get(22)?,
             finished_at: r.get(23)?,
+            issue_url: r.get(24)?,
+            plan_first: r.get(25)?,
+            base_branch: r.get(26)?,
         })
     }
 
@@ -328,8 +355,8 @@ impl Db {
         let id = {
             let conn = self.conn();
             conn.execute(
-                "INSERT INTO jobs(repo_id, kind, status, trigger, priority, title, description, created_at)
-                 VALUES(?1, ?2, 'queued', ?3, ?4, ?5, ?6, ?7)",
+                "INSERT INTO jobs(repo_id, kind, status, trigger, priority, title, description, created_at, issue_url, plan_first)
+                 VALUES(?1, ?2, 'queued', ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     job.repo_id,
                     job.kind.as_str(),
@@ -337,7 +364,9 @@ impl Db {
                     job.kind.priority(),
                     job.title,
                     job.description,
-                    Utc::now()
+                    Utc::now(),
+                    job.issue_url,
+                    job.plan_first
                 ],
             )?;
             conn.last_insert_rowid()
@@ -404,7 +433,7 @@ impl Db {
         self.conn().execute(
             "UPDATE jobs SET status=?2, stage=?3, branch=?4, worktree_path=?5, pr_url=?6, pr_draft=?7,
                 summary=?8, error=?9, findings_before=?10, findings_after=?11, cost_usd=?12, session_id=?13,
-                restarts=?14, not_before=?15, started_at=?16, finished_at=?17
+                restarts=?14, not_before=?15, started_at=?16, finished_at=?17, base_branch=?18
              WHERE id=?1",
             params![
                 j.id,
@@ -423,7 +452,8 @@ impl Db {
                 j.restarts,
                 j.not_before,
                 j.started_at,
-                j.finished_at
+                j.finished_at,
+                j.base_branch
             ],
         )?;
         Ok(())
@@ -461,6 +491,101 @@ impl Db {
 
     pub fn delete_job(&self, id: i64) -> Result<()> {
         self.conn().execute("DELETE FROM jobs WHERE id=?1", [id])?;
+        Ok(())
+    }
+
+    /// Põe de volta na fila um pedido parado. Não mexe em quem já está na fila ou rodando.
+    pub fn requeue(&self, id: i64) -> Result<bool> {
+        let n = self.conn().execute(
+            "UPDATE jobs SET status='queued', stage=NULL, error=NULL, not_before=NULL, restarts=0, finished_at=NULL
+             WHERE id=?1 AND status NOT IN ('queued','running')",
+            [id],
+        )?;
+        Ok(n > 0)
+    }
+
+    pub fn set_plan_first(&self, id: i64, plan: bool) -> Result<()> {
+        self.conn().execute("UPDATE jobs SET plan_first=?2 WHERE id=?1", params![id, plan])?;
+        Ok(())
+    }
+
+    pub fn set_patch(&self, id: i64, patch: &str) -> Result<()> {
+        self.conn().execute("UPDATE jobs SET patch=?2 WHERE id=?1", params![id, patch])?;
+        Ok(())
+    }
+
+    pub fn patch(&self, id: i64) -> Result<Option<String>> {
+        Ok(self.conn().query_row("SELECT patch FROM jobs WHERE id=?1", [id], |r| r.get(0)).optional()?.flatten())
+    }
+
+    // ---------------------------------------------------------------- messages
+
+    fn row_to_message(r: &Row) -> rusqlite::Result<Message> {
+        let attachments: String = r.get(6)?;
+        let meta: Option<String> = r.get(7)?;
+        Ok(Message {
+            id: r.get(0)?,
+            job_id: r.get(1)?,
+            ts: r.get(2)?,
+            role: r.get(3)?,
+            kind: r.get(4)?,
+            text: r.get(5)?,
+            attachments: serde_json::from_str(&attachments).unwrap_or_default(),
+            meta: meta.and_then(|m| serde_json::from_str(&m).ok()),
+            handled: r.get(8)?,
+        })
+    }
+
+    pub fn add_message(
+        &self,
+        job_id: i64,
+        role: &str,
+        kind: &str,
+        text: &str,
+        attachments: &[String],
+        meta: Option<serde_json::Value>,
+    ) -> Result<Message> {
+        let conn = self.conn();
+        conn.execute(
+            "INSERT INTO messages(job_id, ts, role, kind, text, attachments, meta, handled) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                job_id,
+                Utc::now(),
+                role,
+                kind,
+                text,
+                serde_json::to_string(attachments)?,
+                meta.map(|m| m.to_string()),
+                role != "user"
+            ],
+        )?;
+        let id = conn.last_insert_rowid();
+        Ok(conn.query_row(
+            "SELECT id, job_id, ts, role, kind, text, attachments, meta, handled FROM messages WHERE id=?1",
+            [id],
+            Self::row_to_message,
+        )?)
+    }
+
+    pub fn messages(&self, job_id: i64) -> Result<Vec<Message>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, job_id, ts, role, kind, text, attachments, meta, handled FROM messages WHERE job_id=?1 ORDER BY id",
+        )?;
+        let rows = stmt.query_map([job_id], Self::row_to_message)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Mensagens suas que o Claude ainda não recebeu.
+    pub fn pending_messages(&self, job_id: i64) -> Result<Vec<Message>> {
+        Ok(self.messages(job_id)?.into_iter().filter(|m| m.role == "user" && !m.handled).collect())
+    }
+
+    pub fn mark_handled(&self, messages: &[Message]) -> Result<()> {
+        let conn = self.conn();
+        for m in messages {
+            conn.execute("UPDATE messages SET handled=1 WHERE id=?1", [m.id])?;
+        }
         Ok(())
     }
 
@@ -522,6 +647,8 @@ mod tests {
                 trigger: Trigger::Schedule,
                 title: "scan".into(),
                 description: None,
+                issue_url: None,
+                plan_first: false,
             })
             .unwrap();
         let feat = db
@@ -531,6 +658,8 @@ mod tests {
                 trigger: Trigger::Request,
                 title: "feat".into(),
                 description: Some("x".into()),
+                issue_url: None,
+                plan_first: false,
             })
             .unwrap();
         let runnable = db.runnable_jobs(Utc::now()).unwrap();
@@ -547,6 +676,58 @@ mod tests {
         db.recover_interrupted().unwrap();
         assert_eq!(db.get_job(scan.id).unwrap().status, JobStatus::Failed);
         assert!(!db.logs(scan.id, 0, 100).unwrap().is_empty());
+    }
+
+    #[test]
+    fn upgrades_old_database_keeping_requests() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA_V1).unwrap();
+        conn.execute_batch(
+            "INSERT INTO repos(name, path, created_at) VALUES('a', '/a', '2026-01-01T00:00:00Z');
+             INSERT INTO jobs(repo_id, kind, status, trigger, title, description, created_at)
+                 VALUES(1, 'feature', 'pr_open', 'request', 'Exportar', 'em CSV', '2026-01-01T00:00:00Z');
+             INSERT INTO jobs(repo_id, kind, status, trigger, title, created_at)
+                 VALUES(1, 'vuln_scan', 'clean', 'schedule', 'Varredura', '2026-01-01T00:00:00Z');",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+        let db = Db::init(conn).unwrap();
+        assert!(db.get_repo(1).unwrap().scan_enabled, "quem já usava a varredura continua com ela");
+        let m = db.messages(1).unwrap();
+        assert_eq!(m.len(), 1);
+        assert!(m[0].handled && m[0].text.contains("em CSV"));
+        assert!(db.messages(2).unwrap().is_empty());
+    }
+
+    #[test]
+    fn conversation_and_requeue() {
+        let db = Db::open_in_memory().unwrap();
+        let r = repo(&db);
+        assert!(!r.scan_enabled, "segurança começa desligada");
+        let job = db
+            .insert_job(&NewJob {
+                repo_id: r.id,
+                kind: JobKind::Bugfix,
+                trigger: Trigger::Request,
+                title: "bug".into(),
+                description: None,
+                issue_url: Some("https://github.com/a/b/issues/7".into()),
+                plan_first: true,
+            })
+            .unwrap();
+        assert!(job.plan_first && job.issue_url.is_some());
+        db.add_message(job.id, "user", "text", "oi", &["/x.png".into()], None).unwrap();
+        db.add_message(job.id, "agent", "text", "olá", &[], None).unwrap();
+        let pending = db.pending_messages(job.id).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].attachments, ["/x.png"]);
+        db.mark_handled(&pending).unwrap();
+        assert!(db.pending_messages(job.id).unwrap().is_empty());
+
+        assert!(!db.requeue(job.id).unwrap(), "já está na fila");
+        db.update_job(job.id, |j| j.status = JobStatus::WaitingUser).unwrap();
+        assert!(db.requeue(job.id).unwrap());
+        assert_eq!(db.get_job(job.id).unwrap().status, JobStatus::Queued);
     }
 
     #[test]

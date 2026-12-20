@@ -18,7 +18,9 @@ use crate::process::{self, CmdSpec};
 use crate::settings::Settings;
 
 /// Ferramentas liberadas para o Claude dentro do worktree.
-const ALLOWED_TOOLS: &[&str] = &["Read", "Edit", "Write", "Glob", "Grep", "Bash", "TodoWrite"];
+const ALLOWED_TOOLS: &[&str] = &["Read", "Edit", "Write", "Glob", "Grep", "Bash", "TodoWrite", "TaskCreate", "TaskUpdate"];
+
+const READ_ONLY_TOOLS: &[&str] = &["Read", "Glob", "Grep", "TodoWrite", "TaskCreate", "TaskUpdate"];
 
 /// Operações reservadas ao app: commit, push e abertura de PR acontecem fora
 /// do Claude, depois das verificações.
@@ -45,6 +47,10 @@ pub struct ClaudeRequest {
     pub resume_session: Option<String>,
     pub json_schema: Option<Value>,
     pub system_append: String,
+    /// Só ler: usado para mostrar um plano antes de mexer no código.
+    pub read_only: bool,
+    /// Pasta extra que o Claude pode ler (imagens anexadas).
+    pub extra_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -55,6 +61,18 @@ pub struct ClaudeResult {
     pub cost_usd: Option<f64>,
     pub num_turns: Option<u64>,
 }
+
+/// A sessão anterior não existe mais (o Claude Code apaga as antigas).
+#[derive(Debug)]
+pub struct SessionGone;
+
+impl std::fmt::Display for SessionGone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a conversa anterior com o Claude não existe mais")
+    }
+}
+
+impl std::error::Error for SessionGone {}
 
 /// Limite de uso da assinatura atingido; o job volta para a fila depois.
 #[derive(Debug)]
@@ -134,11 +152,18 @@ pub async fn version(settings: &Settings) -> Option<String> {
 pub async fn run(ctx: &JobCtx, settings: &Settings, req: ClaudeRequest) -> Result<ClaudeResult> {
     let mut spec = base_spec(settings, &req.cwd)?;
     spec.args = vec!["-p".into(), "--output-format".into(), "stream-json".into(), "--verbose".into()];
-    spec.args.extend(["--permission-mode".into(), "acceptEdits".into()]);
+    if let Some(dir) = &req.extra_dir {
+        spec.args.extend(["--add-dir".into(), dir.to_string_lossy().into_owned()]);
+    }
+    spec.args.extend(["--permission-mode".into(), if req.read_only { "default" } else { "acceptEdits" }.into()]);
     spec.args.push("--allowedTools".into());
-    spec.args.extend(ALLOWED_TOOLS.iter().map(|s| s.to_string()));
+    spec.args.extend(if req.read_only { READ_ONLY_TOOLS } else { ALLOWED_TOOLS }.iter().map(|s| s.to_string()));
     spec.args.push("--disallowedTools".into());
     spec.args.extend(DENIED_TOOLS.iter().map(|s| s.to_string()));
+    if req.read_only {
+        // Uma permissão no settings.json do usuário não pode liberar a escrita aqui.
+        spec.args.extend(["Edit", "Write", "NotebookEdit", "Bash"].map(String::from));
+    }
     if let Some(m) = &settings.claude_model {
         spec.args.extend(["--model".into(), m.clone()]);
     }
@@ -173,6 +198,7 @@ pub async fn run(ctx: &JobCtx, settings: &Settings, req: ClaudeRequest) -> Resul
 
     let Some(result) = st.result else {
         let all = out.combined();
+        check_session(&all)?;
         check_usage_limit(&all)?;
         let code = out.code.map(|c| c.to_string()).unwrap_or_else(|| "encerrado por sinal".into());
         bail!("o Claude terminou sem resultado (código {code}). {}", auth_hint(&all));
@@ -181,6 +207,7 @@ pub async fn run(ctx: &JobCtx, settings: &Settings, req: ClaudeRequest) -> Resul
     let is_error = result.get("is_error").and_then(Value::as_bool).unwrap_or(false)
         || result.get("subtype").and_then(Value::as_str).is_some_and(|s| s != "success");
     if is_error {
+        check_session(&format!("{text}\n{}\n{}", result.get("errors").map(Value::to_string).unwrap_or_default(), out.stderr))?;
         check_usage_limit(&text)?;
         bail!("o Claude retornou erro: {} {}", truncate(&text, 400), auth_hint(&text));
     }
@@ -222,6 +249,13 @@ fn handle_stream_line(ctx: &JobCtx, st: &mut StreamState, line: &str) {
                     Some("tool_use") => {
                         let name = block.get("name").and_then(Value::as_str).unwrap_or("?");
                         let input = block.get("input").cloned().unwrap_or_default();
+                        if matches!(name, "TodoWrite" | "TaskCreate" | "TaskUpdate") {
+                            ctx.log("todo", json!({ "tool": name, "input": input }).to_string());
+                            continue;
+                        }
+                        if matches!(name, "StructuredOutput" | "ToolSearch") {
+                            continue;
+                        }
                         ctx.log("tool", format!("{name}: {}", describe_tool_input(&input)));
                     }
                     _ => {}
@@ -263,6 +297,13 @@ fn auth_hint(text: &str) -> &'static str {
     }
 }
 
+fn check_session(text: &str) -> Result<()> {
+    if text.contains("No conversation found") {
+        return Err(SessionGone.into());
+    }
+    Ok(())
+}
+
 /// Detecta mensagens como "Claude AI usage limit reached|1734567890".
 fn check_usage_limit(text: &str) -> Result<()> {
     let lower = text.to_lowercase();
@@ -295,7 +336,20 @@ pub fn result_schema() -> Value {
                     "required": ["id", "reason"]
                 }
             },
-            "assumptions": {"type": "array", "items": {"type": "string"}}
+            "assumptions": {"type": "array", "items": {"type": "string"}},
+            "reply": {"type": "string", "description": "Message shown to the person in the app's chat: short, plain language, markdown"},
+            "questions": {
+                "type": "array",
+                "description": "Only when essential information is missing; leave empty otherwise",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "question": {"type": "string"},
+                        "options": {"type": "array", "items": {"type": "string"}, "description": "Short suggested answers, if any"}
+                    },
+                    "required": ["question"]
+                }
+            }
         },
         "required": ["pr_title", "pr_body", "changes_made"]
     })

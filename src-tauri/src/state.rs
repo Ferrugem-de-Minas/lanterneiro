@@ -10,6 +10,7 @@ use crate::settings::Settings;
 pub struct Paths {
     pub data_dir: PathBuf,
     pub worktrees_dir: PathBuf,
+    pub attachments_dir: PathBuf,
 }
 
 /// Estado compartilhado do app, registrado com `app.manage`.

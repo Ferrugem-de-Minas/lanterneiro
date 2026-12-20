@@ -1,121 +1,111 @@
 import { useEffect, useState } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, errorText } from "../api";
 import type { Navigate } from "../App";
 import { JobList } from "../components/JobList";
-import { Badge, Field, Toggle, toast } from "../components/ui";
-import { fmtDate, PROVIDER_LABEL } from "../format";
+import { Board } from "../components/Board";
+import { Composer, type Draft } from "../components/Composer";
+import { Field, Toggle, toast } from "../components/ui";
+import { fmtRelative, PROVIDER_LABEL } from "../format";
 import { useJobs } from "../hooks";
-import type { JobKind, RepoView } from "../types";
+import type { Issue, Job, RepoView } from "../types";
+
+type Tab = "requests" | "issues" | "security" | "settings";
 
 export function RepoDetailView({ id, repos, nav }: { id: number; repos: RepoView[]; nav: Navigate }) {
   const repo = repos.find((r) => r.id === id);
-  const { jobs } = useJobs(id, 100);
+  const { jobs } = useJobs(id, 200);
+  const [tab, setTab] = useState<Tab>("requests");
+  const [draft, setDraft] = useState<Draft | null>(null);
 
-  if (!repo) {
-    return (
-      <section>
-        <button className="link" onClick={() => nav({ view: "repos" })}>← Repositórios</button>
-        <p className="muted">Repositório não encontrado.</p>
-      </section>
-    );
-  }
+  if (!repo) return <p className="muted">Projeto não encontrado.</p>;
+
+  const scans = jobs.filter((j) => j.kind === "vuln_scan");
+  const TABS: [Tab, string][] = [["requests", "Pedidos"], ["issues", "Issues"], ["security", "Segurança"], ["settings", "Ajustes do projeto"]];
 
   return (
     <section>
-      <button className="link" onClick={() => nav({ view: "repos" })}>← Repositórios</button>
       <header className="page-head">
         <div>
           <h1>{repo.name}</h1>
-          <p className="muted mono small">
-            {repo.path} · {repo.remoteUrl ?? "sem remote"}
-          </p>
+          <p className="muted small">{repo.path}</p>
         </div>
-        <div className="actions">
-          <Badge>{PROVIDER_LABEL[repo.provider]}</Badge>
-          <button className="btn" onClick={() => revealItemInDir(repo.path).catch((e) => toast(errorText(e), "bad"))}>
-            Abrir pasta
-          </button>
-          <button
-            className="btn btn-primary"
-            disabled={!repo.enabled}
-            onClick={() =>
-              api
-                .scanRepo(repo.id)
-                .then((j) => toast(j ? "Varredura na fila." : "Já existe uma varredura pendente.", "info"))
-                .catch((e) => toast(errorText(e), "bad"))
-            }
-          >
-            Escanear agora
-          </button>
-        </div>
+        <button className="btn" onClick={() => revealItemInDir(repo.path).catch((e) => toast(errorText(e), "bad"))}>Abrir pasta</button>
       </header>
-
-      <div className="grid-2">
-        <RequestForm repo={repo} />
-        <RepoSettings repo={repo} nav={nav} />
+      {repo.enabled
+        ? <Composer repos={repos} repoId={repo.id} nav={nav} draft={draft} />
+        : <div className="callout callout-warn">Este projeto está desativado. Ative em “Ajustes do projeto” para fazer pedidos.</div>}
+      <div className="tabs" role="tablist">
+        {TABS.map(([t, label]) => (
+          <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "tab active" : "tab"} onClick={() => setTab(t)}>{label}</button>
+        ))}
       </div>
-
-      <h2>Histórico</h2>
-      <JobList jobs={jobs} nav={nav} showRepo={false} />
+      {tab === "requests" && <Board jobs={jobs.filter((j) => j.status !== "clean")} nav={nav} showRepo={false} />}
+      {tab === "issues" && <Issues repo={repo} jobs={jobs} nav={nav} onPick={(i) => {
+        setDraft({ issue: i, text: `${i.title}${i.body.trim() ? `\n\n${i.body.trim()}` : ""}`, kind: i.labels.some((l) => /enhancement|feature|melhoria/i.test(l)) ? "feature" : "bugfix" });
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }} />}
+      {tab === "security" && <Security repo={repo} scans={scans} nav={nav} />}
+      {tab === "settings" && <RepoSettings repo={repo} nav={nav} />}
     </section>
   );
 }
 
-function RequestForm({ repo }: { repo: RepoView }) {
-  const [kind, setKind] = useState<JobKind>("feature");
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [sending, setSending] = useState(false);
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    setSending(true);
-    try {
-      await api.createRequest(repo.id, kind, title, description);
-      toast("Pedido na fila. Você recebe uma notificação quando o PR estiver pronto.", "good");
-      setTitle("");
-      setDescription("");
-    } catch (err) {
-      toast(errorText(err), "bad");
-    } finally {
-      setSending(false);
-    }
-  }
-
+function Issues({ repo, jobs, nav, onPick }: { repo: RepoView; jobs: Job[]; nav: Navigate; onPick: (i: Issue) => void }) {
+  const [issues, setIssues] = useState<Issue[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api.listIssues(repo.id).then(setIssues).catch((e) => setError(errorText(e)));
+  }, [repo.id]);
+  if (error) return <div className="callout callout-bad pre">{error}</div>;
+  if (!issues) return <p className="muted">Buscando no {PROVIDER_LABEL[repo.provider]}…</p>;
+  if (!issues.length) return <p className="col-empty">Nenhuma issue aberta neste projeto.</p>;
   return (
-    <form className="card" onSubmit={submit}>
-      <h3>Novo pedido</h3>
-      <div className="segmented" role="radiogroup" aria-label="Tipo de pedido">
-        {(["feature", "bugfix"] as JobKind[]).map((k) => (
-          <button type="button" key={k} role="radio" aria-checked={kind === k} className={kind === k ? "seg active" : "seg"} onClick={() => setKind(k)}>
-            {k === "feature" ? "Feature" : "Correção de bug"}
-          </button>
-        ))}
-      </div>
-      <Field label="Título">
-        <input
-          className="input"
-          required
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          placeholder={kind === "feature" ? "Ex.: exportar relatório em CSV" : "Ex.: login falha com e-mail em maiúsculas"}
+    <>
+      <p className="muted">Escolha uma issue para transformar em pedido. O texto vai para a caixa acima, e você pode ler e ajustar antes de enviar.</p>
+      <ul className="issues">
+        {issues.map((i) => {
+          const job = jobs.find((j) => j.issueUrl === i.url);
+          return (
+            <li key={i.number}>
+              <div>
+                <strong>{i.title}</strong>
+                <p className="muted small">#{i.number} por {i.author}, {fmtRelative(i.createdAt)}{i.labels.length > 0 && ` · ${i.labels.join(", ")}`}</p>
+              </div>
+              <button className="link" onClick={() => openUrl(i.url)}>Ver no site</button>
+              {job
+                ? <button className="btn" onClick={() => nav({ view: "job", id: job.id })}>Ver pedido</button>
+                : <button className="btn" disabled={!repo.enabled} onClick={() => onPick(i)}>Usar como pedido</button>}
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
+function Security({ repo, scans, nav }: { repo: RepoView; scans: Job[]; nav: Navigate }) {
+  return (
+    <>
+      <div className="card">
+        <Toggle
+          checked={repo.scanEnabled}
+          onChange={(v) => api.updateRepo(repo.id, { scanEnabled: v }).catch((e) => toast(errorText(e), "bad"))}
+          label="Verificar vulnerabilidades nas dependências toda semana"
         />
-      </Field>
-      <Field
-        label="Descrição"
-        hint={kind === "feature" ? "O que deve acontecer, critérios de aceite, telas ou arquivos envolvidos." : "Como reproduzir, o que era esperado e o que acontece."}
-      >
-        <textarea className="input" rows={7} value={description} onChange={(e) => setDescription(e.target.value)} />
-      </Field>
-      <div className="form-foot">
-        <span className="muted small">O Claude trabalha numa branch separada e abre um PR. Nada vai para a {repo.defaultBranch ?? "branch padrão"}.</span>
-        <button className="btn btn-primary" disabled={sending || !repo.enabled || !title.trim()}>
-          {sending ? "Enviando…" : "Enviar pedido"}
-        </button>
+        <div className="row between gap wrap">
+          <span className="muted">
+            {repo.lastScanAt ? `Última verificação ${fmtRelative(repo.lastScanAt)}.` : "Nunca verificado."}
+            {repo.nextScanAt && ` A próxima é ${fmtRelative(repo.nextScanAt)}.`}
+          </span>
+          <button className="btn" disabled={!repo.enabled} onClick={() =>
+            api.scanRepo(repo.id).then((j) => (j ? nav({ view: "job", id: j.id }) : toast("Já existe uma verificação pendente.", "info"))).catch((e) => toast(errorText(e), "bad"))
+          }>Verificar agora</button>
+        </div>
       </div>
-    </form>
+      {scans.length > 0 && <JobList jobs={scans} nav={nav} showRepo={false} />}
+    </>
   );
 }
 
@@ -134,11 +124,11 @@ function RepoSettings({ repo, nav }: { repo: RepoView; nav: Navigate }) {
     api.updateRepo(repo.id, patch).then(() => toast(msg, "good")).catch((e) => toast(errorText(e), "bad"));
 
   async function remove() {
-    const ok = await ask(`Remover ${repo.name} do Lanterneiro? A pasta e o repositório não são apagados.`, { title: "Remover repositório", kind: "warning" });
+    const ok = await ask(`Remover ${repo.name} do Lanterneiro? A pasta e o repositório continuam no lugar.`, { title: "Remover projeto", kind: "warning" });
     if (!ok) return;
     try {
       await api.removeRepo(repo.id);
-      nav({ view: "repos" });
+      nav({ view: "home" });
     } catch (e) {
       toast(errorText(e), "bad");
     }
@@ -146,36 +136,29 @@ function RepoSettings({ repo, nav }: { repo: RepoView; nav: Navigate }) {
 
   return (
     <form
-      className="card"
+      className="card narrow"
       onSubmit={(e) => {
         e.preventDefault();
         save(form);
       }}
     >
-      <h3>Configuração</h3>
-      <Toggle checked={repo.enabled} onChange={(v) => save({ enabled: v }, v ? "Repositório ativado." : "Repositório desativado.")} label="Ativo" />
-      <Toggle
-        checked={repo.scanEnabled}
-        onChange={(v) => save({ scanEnabled: v }, v ? "Varredura semanal ligada." : "Varredura semanal desligada.")}
-        label="Varredura semanal de vulnerabilidades"
-      />
+      <Toggle checked={repo.enabled} onChange={(v) => save({ enabled: v }, v ? "Projeto ativado." : "Projeto desativado.")} label="Projeto ativo" />
       <Field label="Nome">
         <input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
       </Field>
       <Field label="Branch padrão" hint="Vazio = detectar pelo origin/HEAD. Os PRs apontam para ela.">
         <input className="input mono" value={form.defaultBranch} onChange={(e) => setForm({ ...form, defaultBranch: e.target.value })} placeholder="main" />
       </Field>
-      <Field label="Comando de verificação" hint="Rodado pelo app antes de abrir o PR. Se falhar, o PR sai como rascunho.">
+      <Field label="Comando de testes" hint="O Lanterneiro roda depois de cada mudança. Se falhar, o Claude tenta corrigir; se continuar falhando, o PR sai como rascunho.">
         <input className="input mono" value={form.testCommand} onChange={(e) => setForm({ ...form, testCommand: e.target.value })} placeholder="npm ci && npm test" />
       </Field>
       <Field label="Instruções para o Claude" hint="Convenções, pastas a evitar, versões que não podem mudar…">
         <textarea className="input" rows={3} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
       </Field>
       <div className="form-foot">
-        <span className="muted small">Última varredura: {fmtDate(repo.lastScanAt)}</span>
         <div className="actions">
           <button type="button" className="btn btn-danger" onClick={remove}>
-            Remover
+            Remover do Lanterneiro
           </button>
           <button className="btn btn-primary">Salvar</button>
         </div>

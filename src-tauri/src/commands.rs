@@ -8,6 +8,8 @@ use tauri_plugin_autostart::ManagerExt;
 use crate::env_check::{self, ToolStatus};
 use crate::git;
 use crate::models::*;
+use crate::providers::{self, Issue, PrChecks};
+use crate::queue::FirstMessage;
 use crate::scheduler;
 use crate::settings::Settings;
 use crate::state::AppState;
@@ -90,6 +92,9 @@ pub fn create_request(
     kind: JobKind,
     title: String,
     description: String,
+    attachments: Vec<String>,
+    issue_url: Option<String>,
+    plan_first: bool,
 ) -> CmdResult<Job> {
     if kind == JobKind::VulnScan {
         return Err("use scan_repo para varreduras".into());
@@ -99,16 +104,124 @@ pub fn create_request(
         return Err("informe um título".into());
     }
     state.db.get_repo(repo_id).map_err(err)?;
-    state
-        .queue
-        .enqueue(NewJob {
-            repo_id,
-            kind,
-            trigger: Trigger::Request,
-            title,
-            description: Some(description.trim().to_string()).filter(|d| !d.is_empty()),
-        })
-        .map_err(err)
+    let description = Some(description.trim().to_string()).filter(|d| !d.is_empty());
+    let text = match &description {
+        // A interface tira o título do começo do próprio texto.
+        Some(d) if d.starts_with(title.trim_end_matches('…')) => d.clone(),
+        Some(d) => format!("{title}\n\n{d}"),
+        None => title.clone(),
+    };
+    let first = FirstMessage { text, attachments: own_attachments(&state, attachments)? };
+    let new = NewJob { repo_id, kind, trigger: Trigger::Request, title, description, issue_url, plan_first };
+    state.queue.enqueue_request(new, first).map_err(err)
+}
+
+/// Só aceita anexos que o próprio app guardou.
+fn own_attachments(state: &AppState, paths: Vec<String>) -> CmdResult<Vec<String>> {
+    let dir = state.paths.attachments_dir.canonicalize().unwrap_or_else(|_| state.paths.attachments_dir.clone());
+    for p in &paths {
+        if !PathBuf::from(p).canonicalize().is_ok_and(|p| p.starts_with(&dir)) {
+            return Err(format!("anexo não encontrado: {p}"));
+        }
+    }
+    Ok(paths)
+}
+
+/// Guarda uma imagem colada ou escolhida e devolve o caminho dela.
+#[tauri::command]
+pub fn save_attachment(state: State<'_, AppState>, request: tauri::ipc::Request<'_>) -> CmdResult<String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    let bytes: Vec<u8> = match request.body() {
+        tauri::ipc::InvokeBody::Raw(b) => b.clone(),
+        tauri::ipc::InvokeBody::Json(v) => serde_json::from_value(v.clone()).map_err(err)?,
+    };
+    if bytes.len() > 10 * 1024 * 1024 {
+        return Err("a imagem passa de 10 MB".into());
+    }
+    let ext = image_type(&bytes).ok_or("só imagens PNG, JPEG, GIF ou WebP")?;
+    std::fs::create_dir_all(&state.paths.attachments_dir).map_err(err)?;
+    let name = format!("{}-{}.{ext}", chrono::Utc::now().timestamp_millis(), N.fetch_add(1, Ordering::Relaxed));
+    let path = state.paths.attachments_dir.join(name);
+    std::fs::write(&path, bytes).map_err(err)?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+fn image_type(b: &[u8]) -> Option<&'static str> {
+    match b {
+        [0x89, b'P', b'N', b'G', ..] => Some("png"),
+        [0xFF, 0xD8, 0xFF, ..] => Some("jpg"),
+        [b'G', b'I', b'F', b'8', ..] => Some("gif"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("webp"),
+        _ => None,
+    }
+}
+
+#[tauri::command]
+pub fn read_attachment(state: State<'_, AppState>, path: String) -> CmdResult<tauri::ipc::Response> {
+    let path = own_attachments(&state, vec![path])?.remove(0);
+    Ok(tauri::ipc::Response::new(std::fs::read(path).map_err(err)?))
+}
+
+#[tauri::command]
+pub fn get_messages(state: State<'_, AppState>, id: i64) -> CmdResult<Vec<Message>> {
+    state.db.messages(id).map_err(err)
+}
+
+/// Escreve na conversa do pedido. Se ele está parado, o trabalho continua; se
+/// está rodando, o Claude lê a mensagem assim que terminar a rodada atual.
+#[tauri::command]
+pub fn send_message(state: State<'_, AppState>, id: i64, text: String, attachments: Vec<String>) -> CmdResult<Job> {
+    let job = state.db.get_job(id).map_err(err)?;
+    if job.kind == JobKind::VulnScan {
+        return Err("a verificação de segurança não tem conversa".into());
+    }
+    if text.trim().is_empty() && attachments.is_empty() {
+        return Err("escreva uma mensagem".into());
+    }
+    let attachments = own_attachments(&state, attachments)?;
+    let m = state.db.add_message(id, "user", "text", text.trim(), &attachments, None).map_err(err)?;
+    state.events.emit(crate::events::EV_JOB_MESSAGE, m);
+    state.queue.resume(id).map_err(err)
+}
+
+#[tauri::command]
+pub fn approve_plan(state: State<'_, AppState>, id: i64) -> CmdResult<Job> {
+    let job = state.db.get_job(id).map_err(err)?;
+    if !job.plan_first || job.status != JobStatus::WaitingUser {
+        return Err("não há plano esperando aprovação".into());
+    }
+    state.db.set_plan_first(id, false).map_err(err)?;
+    send_message(state, id, "Plano aprovado, pode fazer.".into(), Vec::new())
+}
+
+/// Mudanças do pedido em formato de diff; ao vivo enquanto há trabalho em andamento.
+#[tauri::command]
+pub async fn get_diff(state: State<'_, AppState>, id: i64) -> CmdResult<String> {
+    let job = state.db.get_job(id).map_err(err)?;
+    if let (Some(wt), Some(base)) = (&job.worktree_path, &job.base_branch) {
+        let wt = PathBuf::from(wt);
+        if wt.join(".git").exists() {
+            if let Some(p) = git::live_patch(&wt, base).await {
+                return Ok(p);
+            }
+        }
+    }
+    Ok(state.db.patch(id).map_err(err)?.unwrap_or_default())
+}
+
+#[tauri::command]
+pub async fn list_issues(state: State<'_, AppState>, repo_id: i64) -> CmdResult<Vec<Issue>> {
+    let repo = state.db.get_repo(repo_id).map_err(err)?;
+    providers::list_issues(repo.provider, &PathBuf::from(&repo.path)).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn pr_checks(state: State<'_, AppState>, id: i64) -> CmdResult<Option<PrChecks>> {
+    let job = state.db.get_job(id).map_err(err)?;
+    let Some(url) = job.pr_url else { return Ok(None) };
+    let repo = state.db.get_repo(job.repo_id).map_err(err)?;
+    providers::pr_checks(repo.provider, &PathBuf::from(&repo.path), &url).await.map(Some).map_err(err)
 }
 
 #[tauri::command]
@@ -137,6 +250,10 @@ pub fn retry_job(state: State<'_, AppState>, id: i64) -> CmdResult<Job> {
     if !old.status.is_terminal() {
         return Err("o job ainda está na fila ou rodando".into());
     }
+    if old.kind != JobKind::VulnScan {
+        // Um pedido continua a própria conversa em vez de virar outro.
+        return state.queue.resume(id).map_err(err);
+    }
     state
         .queue
         .enqueue(NewJob {
@@ -145,17 +262,28 @@ pub fn retry_job(state: State<'_, AppState>, id: i64) -> CmdResult<Job> {
             trigger: Trigger::Retry,
             title: old.title,
             description: old.description,
+            issue_url: None,
+            plan_first: false,
         })
         .map_err(err)
 }
 
 #[tauri::command]
-pub fn delete_job(state: State<'_, AppState>, id: i64) -> CmdResult<()> {
+pub async fn delete_job(state: State<'_, AppState>, id: i64) -> CmdResult<()> {
     let job = state.db.get_job(id).map_err(err)?;
     if !job.status.is_terminal() {
         return Err("cancele o job antes de removê-lo do histórico".into());
     }
+    if let (Some(wt), Ok(repo)) = (&job.worktree_path, state.db.get_repo(job.repo_id)) {
+        if PathBuf::from(wt).exists() {
+            git::remove_worktree(None, &PathBuf::from(&repo.path), &PathBuf::from(wt), job.branch.as_deref()).await;
+        }
+    }
+    let messages = state.db.messages(id).map_err(err)?;
     state.db.delete_job(id).map_err(err)?;
+    for a in messages.iter().flat_map(|m| &m.attachments) {
+        let _ = std::fs::remove_file(a);
+    }
     state.events.repos_changed();
     Ok(())
 }

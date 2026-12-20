@@ -44,6 +44,8 @@ str_enum!(JobKind {
 str_enum!(JobStatus {
     Queued => "queued",
     Running => "running",
+    // O Claude fez uma pergunta (ou mostrou um plano) e espera a sua resposta.
+    WaitingUser => "waiting_user",
     // Varredura sem vulnerabilidades acima do limite configurado.
     Clean => "clean",
     // PR/MR aberto e aguardando revisão humana.
@@ -138,6 +140,12 @@ pub struct Job {
     pub pr_draft: bool,
     pub summary: Option<String>,
     pub error: Option<String>,
+    /// Issue do GitHub/GitLab que deu origem ao pedido.
+    pub issue_url: Option<String>,
+    /// Mostrar um plano e esperar o seu ok antes de mexer no código.
+    pub plan_first: bool,
+    /// Branch de onde o trabalho saiu, para mostrar as mudanças.
+    pub base_branch: Option<String>,
     pub findings_before: Option<serde_json::Value>,
     pub findings_after: Option<serde_json::Value>,
     pub cost_usd: Option<f64>,
@@ -157,6 +165,27 @@ pub struct NewJob {
     pub trigger: Trigger,
     pub title: String,
     pub description: Option<String>,
+    pub issue_url: Option<String>,
+    pub plan_first: bool,
+}
+
+/// Uma fala na conversa de um pedido.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Message {
+    pub id: i64,
+    pub job_id: i64,
+    pub ts: DateTime<Utc>,
+    /// `user` (você), `agent` (Claude) ou `app` (avisos do Lanterneiro).
+    pub role: String,
+    /// `text`, `question`, `tests`, `pr` ou `error`.
+    pub kind: String,
+    pub text: String,
+    /// Imagens anexadas (caminhos na pasta de dados do app).
+    pub attachments: Vec<String>,
+    pub meta: Option<serde_json::Value>,
+    /// Só para as suas mensagens: o Claude já recebeu.
+    pub handled: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -1,18 +1,18 @@
 # Arquitetura do Lanterneiro
 
-App desktop (Tauri 2) que mantém vários repositórios git com ajuda do Claude:
-varre dependências uma vez por semana, corrige vulnerabilidades, atende
-pedidos de feature e de correção de bug, e entrega tudo como **PR para revisão
-humana**. O app nunca faz merge e nunca escreve na branch padrão.
+App desktop (Tauri 2) para pedir funcionalidades e correções de bug ao Claude em
+vários repositórios git, acompanhar o trabalho e conversar sobre ele, tudo na
+interface. O resultado sai sempre como **PR para revisão humana**. A verificação
+semanal de dependências vulneráveis é opcional, por projeto. O app nunca faz merge e nunca escreve na branch padrão.
 
 ## Visão geral
 
 ```
 ┌──────────────────────── Interface (React + Vite) ────────────────────────┐
-│ Repositórios · Detalhe do repo (pedidos) · Atividade/log ao vivo · Config │
+│ Pedidos · Projeto (issues, segurança) · Pedido (conversa, mudanças) · Conf│
 └───────────────▲──────────────────────────────────────────▲───────────────┘
         invoke (comandos)                          eventos (job-updated,
-                │                                   job-log, repos-changed)
+                │                        job-log, job-message, repos-changed)
 ┌───────────────┴──────────────── Núcleo Rust (src-tauri) ─┴───────────────┐
 │ commands.rs ──► db.rs (SQLite/WAL)                                       │
 │      │                                                                   │
@@ -45,7 +45,9 @@ humana**. O app nunca faz merge e nunca escreve na branch padrão.
 
 - `repos`: `id, name, path (único), remote_url, provider, default_branch?, enabled, scan_enabled, test_command?, notes?, last_scan_at?, created_at`
 - `jobs`: `id, repo_id → repos (cascade), kind (vuln_scan|feature|bugfix), status, stage, trigger (schedule|manual|request|retry), priority, title, description, branch, worktree_path, pr_url, pr_draft, summary, error, findings_before (JSON), findings_after (JSON), cost_usd, session_id, restarts, not_before, created_at, started_at, finished_at`
-- `job_logs`: `id, job_id → jobs (cascade), ts, level (info|warn|error|cmd|out|err|stage|claude|tool), text`
+- `jobs` também guarda `issue_url`, `plan_first` (só planejar até a aprovação), `base_branch` e `patch` (diff do último envio)
+- `messages`: `id, job_id → jobs (cascade), ts, role (user|agent|app), kind (text|plan|question|tests|pr|error), text, attachments (JSON), meta (JSON), handled`
+- `job_logs`: `id, job_id → jobs (cascade), ts, level (info|warn|error|cmd|out|err|stage|claude|tool|todo), text`
 - `settings`: chave `app` com o JSON de `Settings`
 - Migrações versionadas por `PRAGMA user_version` (`db.rs::MIGRATIONS`).
 
@@ -54,6 +56,7 @@ humana**. O app nunca faz merge e nunca escreve na branch padrão.
 ```
 queued ──► running ──┬──► clean          (varredura sem achados)
    ▲                 ├──► pr_open ──► merged / closed   (acompanhado pelo agendador)
+   │                 ├──► waiting_user   (pergunta, plano ou resposta; volta para a fila quando você escreve)
    │                 ├──► pushed         (host sem suporte a PR automático)
    │                 ├──► no_changes     (Claude não conseguiu corrigir; você é avisado)
    │                 ├──► failed         (erro; worktree fica para inspeção)
@@ -71,12 +74,28 @@ Etapas dentro de `running` (campo `stage`, visível na interface):
 6. **commit → push → abrindo PR**: commit com a sua identidade git; push com refspec explícito `HEAD:refs/heads/<branch-do-job>`; `gh pr create` ou `glab mr create`. Se a verificação falhou, o PR sai como **rascunho**, com o motivo no topo.
 7. Notificação nativa e atualização do ícone da bandeja ("N PRs aguardando revisão").
 
+### Conversa de um pedido
+
+- A primeira mensagem e o job são gravados juntos, antes de o despachante poder escolhê-lo.
+- `send_message` grava a mensagem com `handled = 0`. Pedido parado volta para a fila; pedido
+  rodando lê as mensagens pendentes ao fim da rodada atual, antes dos testes e do push. Elas
+  só contam como entregues depois que a rodada do Claude termina.
+- Cada retomada usa a mesma branch, o mesmo worktree (se ainda existir) e a mesma sessão
+  (`--resume`). Se a sessão sumiu, uma nova recebe a conversa inteira. Sem worktree, ele é
+  recriado a partir da branch do pedido no servidor.
+- PR já aceito ou fechado: o próximo envio usa uma branch nova e abre outro PR.
+- Com `plan_first`, o Claude roda só com ferramentas de leitura até `approve_plan`.
+- O worktree fica guardado enquanto o pedido espera você, falhou ou foi parado.
+- `get_diff` mostra o worktree ao vivo por um índice git temporário, sem tocar no índice real.
+- Texto de issue entra no prompt marcado como descrição escrita por terceiros; ele só vira
+  pedido depois que você o lê na caixa de texto e envia.
+
 ## Agendamento
 
 - A cada minuto, um repo fica devido quando `agora ≥ próximo (dia, hora) semanal depois de last_scan_at` (ou da data de cadastro). Se o computador estava desligado no horário, a varredura roda assim que o app abrir.
 - Se já existe um PR de segurança aberto para o repo (configurável), a semana é pulada, para não empilhar PRs duplicados.
-- A cada 30 minutos, o estado dos PRs abertos é consultado (`gh pr view`, `glab mr view`) e os jobs passam a `merged` ou `closed`.
-- A cada 6 horas, worktrees de jobs com falha mais antigos que `keepFailedWorktreesDays` são removidos.
+- A cada 5 minutos, o estado dos PRs abertos é consultado (`gh pr view`, `glab mr view`) e os jobs passam a `merged` ou `closed`.
+- A cada 6 horas, worktrees de jobs com falha ou parados mais antigos que `keepFailedWorktreesDays` são removidos.
 
 ## Fila e concorrência
 
@@ -94,7 +113,7 @@ Etapas dentro de `running` (campo `stage`, visível na interface):
 | Ferramenta de auditoria ausente | Usa o osv-scanner; sem ele, o alvo entra em "não auditados" no resumo. |
 | Falha de uma auditoria | As demais continuam; só falha o job se **todas** falharem. |
 | Testes falham após as rodadas | PR em rascunho (padrão) ou descarte (`draftOnTestFailure = false`). |
-| Claude não altera nada | `no_changes` com o motivo; notificação "precisa da sua atenção". |
+| Claude não altera nada | Pedido: a resposta aparece na conversa e ele espera você. Varredura: `no_changes` com o motivo; notificação "precisa da sua atenção". |
 | `gh`/`glab` ausente | Branch enviada, status `pushed`, aviso para instalar o CLI. |
 | Tempo limite | `claudeTimeoutMinutes` para o Claude e `commandTimeoutMinutes` por comando; a árvore de processos é encerrada. |
 | Commit gigante (ex.: `node_modules` fora do `.gitignore`) | Pastas de dependências são excluídas do `git add`; acima de `maxChangedFiles` o job falha antes do push. |
@@ -139,5 +158,5 @@ src/              interface React
 
 - Bitbucket/Gitea via API (hoje só a branch é enviada).
 - Agrupar PRs de segurança de vários manifestos de um monorepo em PRs separados por ecossistema.
-- Responder automaticamente a comentários de revisão do PR (nova rodada do Claude na mesma branch).
+- Trazer para a conversa os comentários de revisão feitos no PR.
 - Assinatura de commits (o app já respeita `commit.gpgsign` do seu git config).

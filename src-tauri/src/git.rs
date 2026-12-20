@@ -167,9 +167,37 @@ fn fold_accent(c: char) -> char {
     }
 }
 
-/// Cria o worktree isolado do job a partir de `origin/<base>`.
-pub async fn prepare_worktree(ctx: &JobCtx, repo: &Path, worktree: &Path, branch: &str, base: &str) -> Result<()> {
+/// De onde o worktree partiu.
+pub struct Start {
+    pub reference: String,
+    /// A branch do pedido já estava no servidor: o trabalho continua nela.
+    pub continued: bool,
+    /// O worktree da rodada anterior ainda existia, com o que estava em andamento.
+    pub reused: bool,
+}
+
+/// Cria o worktree isolado do job: da branch do próprio pedido, se ela já foi
+/// enviada antes (`resume`), ou de `origin/<base>`.
+pub async fn prepare_worktree(ctx: &JobCtx, repo: &Path, worktree: &Path, branch: &str, base: &str, resume: bool) -> Result<Start> {
     git(Some(ctx), repo, &["fetch", "origin", "--prune"]).await.context("git fetch")?;
+    let mut start = Start { reference: format!("origin/{base}"), continued: false, reused: false };
+    if resume {
+        let found = git(Some(ctx), repo, &["ls-remote", "--heads", "origin", &format!("refs/heads/{branch}")])
+            .await
+            .context("procurando a branch do pedido no servidor")?;
+        if !found.is_empty() {
+            // Refspec explícito: funciona também em clones de uma branch só.
+            git(Some(ctx), repo, &["fetch", "origin", &format!("+refs/heads/{branch}:refs/remotes/origin/{branch}")]).await?;
+            start.reference = format!("origin/{branch}");
+            start.continued = true;
+        }
+        if worktree.exists() && current_branch(worktree).await.as_deref() == Some(branch) {
+            // Traz o que chegou ao servidor, quando dá para avançar sem conflito.
+            let _ = git_opt(worktree, &["merge", "--ff-only", &start.reference]).await;
+            start.reused = true;
+            return Ok(start);
+        }
+    }
     // Sobras de uma execução interrompida.
     if worktree.exists() {
         let wt = worktree.to_string_lossy();
@@ -184,11 +212,10 @@ pub async fn prepare_worktree(ctx: &JobCtx, repo: &Path, worktree: &Path, branch
         std::fs::create_dir_all(parent)?;
     }
     let wt = worktree.to_string_lossy();
-    let start = format!("origin/{base}");
-    git(Some(ctx), repo, &["worktree", "add", "--no-track", "-b", branch, &wt, &start])
+    git(Some(ctx), repo, &["worktree", "add", "--no-track", "-b", branch, &wt, &start.reference])
         .await
         .context("criando worktree")?;
-    Ok(())
+    Ok(start)
 }
 
 /// Remove o worktree e a branch local (a branch remota e o PR continuam).
@@ -216,8 +243,8 @@ impl ChangeSet {
 }
 
 /// Arquivos alterados no worktree (ignorando pastas de dependências) e
-/// commits que o Claude eventualmente tenha feito por conta própria.
-pub async fn changes(ctx: &JobCtx, worktree: &Path, base: &str) -> Result<ChangeSet> {
+/// commits feitos depois de `since` (a referência de onde o worktree partiu).
+pub async fn changes(ctx: &JobCtx, worktree: &Path, since: &str) -> Result<ChangeSet> {
     let mut args = vec!["status", "--porcelain", "--untracked-files=all", "--", "."];
     args.extend(EXCLUDED_PATHSPECS.iter().copied());
     let status = git(Some(ctx), worktree, &args).await?;
@@ -226,7 +253,7 @@ pub async fn changes(ctx: &JobCtx, worktree: &Path, base: &str) -> Result<Change
         .filter(|l| l.len() > 3)
         .map(|l| l[3..].trim_matches('"').to_string())
         .collect();
-    let range = format!("origin/{base}..HEAD");
+    let range = format!("{since}..HEAD");
     let ahead = git(Some(ctx), worktree, &["rev-list", "--count", &range]).await.unwrap_or_default();
     Ok(ChangeSet { files, commits_ahead: ahead.parse().unwrap_or(0) })
 }
@@ -266,6 +293,42 @@ pub async fn push_branch(ctx: &JobCtx, worktree: &Path, branch: &str, default_br
 
 pub async fn diff_stat(worktree: &Path, base: &str) -> String {
     git_opt(worktree, &["diff", "--stat", &format!("origin/{base}...HEAD")]).await.unwrap_or_default()
+}
+
+/// Limite do texto de mudanças mostrado na interface.
+const MAX_PATCH: usize = 2_000_000;
+
+async fn raw(cwd: &Path, args: &[&str], index: Option<&Path>) -> Option<String> {
+    let mut s = CmdSpec::new("git", cwd).args(["-c", "core.quotepath=off"]).args(args.iter().copied()).timeout(Duration::from_secs(60)).silent();
+    if let Some(i) = index {
+        s = s.env("GIT_INDEX_FILE", i.to_string_lossy());
+    }
+    let out = process::run(None, s).await.ok()?;
+    out.success().then(|| crate::events::truncate(&out.stdout, MAX_PATCH))
+}
+
+/// Mudanças já commitadas em `head` desde que saiu de `origin/<base>`.
+pub async fn patch(repo: &Path, base: &str, head: &str) -> Option<String> {
+    raw(repo, &["diff", "--no-color", "--no-ext-diff", &format!("origin/{base}...{head}")], None).await
+}
+
+/// Mudanças do worktree enquanto o Claude trabalha, com os arquivos novos.
+/// Usa um índice temporário para não interferir no que está em andamento.
+pub async fn live_patch(worktree: &Path, base: &str) -> Option<String> {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let index = std::env::temp_dir().join(format!("lanterneiro-index-{}-{n}", std::process::id()));
+    let res = async {
+        let from = git_opt(worktree, &["merge-base", &format!("origin/{base}"), "HEAD"]).await?;
+        raw(worktree, &["read-tree", "HEAD"], Some(&index)).await?;
+        let mut add = vec!["add", "-A", "--", "."];
+        add.extend(EXCLUDED_PATHSPECS.iter().copied());
+        raw(worktree, &add, Some(&index)).await?;
+        raw(worktree, &["diff", "--no-color", "--no-ext-diff", "--cached", &from], Some(&index)).await
+    }
+    .await;
+    let _ = std::fs::remove_file(&index);
+    res
 }
 
 #[cfg(test)]

@@ -6,9 +6,10 @@ use tauri::{AppHandle, Emitter};
 use tokio_util::sync::CancellationToken;
 
 use crate::db::Db;
-use crate::models::{Job, LogLine};
+use crate::models::{Job, LogLine, Message};
 
 pub const EV_JOB_UPDATED: &str = "job-updated";
+pub const EV_JOB_MESSAGE: &str = "job-message";
 pub const EV_JOB_LOG: &str = "job-log";
 pub const EV_REPOS_CHANGED: &str = "repos-changed";
 
@@ -75,6 +76,14 @@ impl JobCtx {
 
     pub fn warn(&self, text: impl AsRef<str>) {
         self.log("warn", text)
+    }
+
+    /// Acrescenta uma fala à conversa do pedido.
+    pub fn say(&self, role: &str, kind: &str, text: &str, meta: Option<serde_json::Value>) {
+        match self.db.add_message(self.job_id, role, kind, text.trim(), &[], meta) {
+            Ok(m) => self.events.emit::<Message>(EV_JOB_MESSAGE, m),
+            Err(e) => log::error!("falha ao gravar mensagem do job {}: {e}", self.job_id),
+        }
     }
 
     /// Atualiza a etapa visível do job (ex.: "auditando").

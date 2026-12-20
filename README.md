@@ -1,29 +1,33 @@
 # Lanterneiro
 
-> Tira a ferrugem dos seus repositórios.
+> Tira a ferrugem dos seus projetos.
 
-Em Minas, lanterneiro é quem conserta a lataria do carro e tira a ferrugem. Aqui,
-ele faz isso com as dependências vulneráveis dos seus projetos.
+Em Minas, lanterneiro é quem conserta a lataria do carro. Aqui, ele cuida dos seus
+repositórios: você escreve o que quer mudar ou o que está quebrado, e o Claude faz.
+Pedir, acompanhar, responder, revisar e ajustar acontece tudo na janela do app, sem terminal.
 
-App desktop (Tauri 2 + Rust + React) que mantém seus repositórios git com o
-Claude, usando a **sua assinatura** por meio do Claude Code CLI.
+![Todos os pedidos](docs/screenshots/pedidos.png)
 
-- Você cadastra as pastas dos repositórios.
-- O app inicia junto com o computador e fica na bandeja.
-- **Uma vez por semana** ele audita as dependências de cada repositório. Se
-  houver vulnerabilidade, o Claude corrige numa branch separada, o app roda os
-  testes, faz push e abre um PR (GitHub) ou MR (GitLab), e você recebe uma
-  notificação para revisar e fazer o merge.
-- Você também pode pedir **features** e **correções de bug** pela interface:
-  mesmo fluxo de branch, testes, PR e notificação.
-- O app **nunca faz merge** e **nunca faz push na branch padrão**.
+- **Peça em qualquer projeto.** Escreva a funcionalidade ou o bug, cole imagens, ou
+  aproveite uma issue aberta do GitHub ou GitLab.
+- **Veja o plano antes**, se quiser. Nada muda no código até você aprovar.
+- **Acompanhe ao vivo**: as tarefas, o que o Claude está fazendo agora e os arquivos que já mudaram.
+- **Converse.** Se faltar uma informação, o Claude pergunta. Você pode escrever enquanto
+  ele trabalha ou pedir ajustes depois: tudo continua na mesma branch e no mesmo PR.
+- **Revise no app**: resposta em linguagem simples, resultado dos testes e todas as mudanças.
+- **Você decide.** O app abre o PR (GitHub) ou MR (GitLab) e avisa. Ele nunca faz merge e
+  nunca faz push na branch padrão.
 
-A arquitetura completa está em [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-
-![Repositórios](docs/screenshots/repositorios.png)
-![Resultado de uma varredura](docs/screenshots/varredura.png)
+![Um pedido em andamento](docs/screenshots/andamento.png)
+![Revisão das mudanças](docs/screenshots/revisao.png)
 
 _As telas acima usam dados de exemplo._
+
+O Lanterneiro usa a **sua assinatura** do Claude, por meio do Claude Code instalado no
+computador. Se quiser, ele também verifica uma vez por semana as dependências vulneráveis de
+um projeto; isso é ligado em cada projeto, na aba **Segurança**.
+
+A arquitetura completa está em [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Requisitos
 
@@ -35,7 +39,7 @@ Essenciais:
 | Claude Code CLI | o trabalho de correção e implementação | `npm install -g @anthropic-ai/claude-code` (ou o instalador oficial). Depois rode `claude` uma vez e faça `/login` com a sua conta Pro/Max. |
 | GitHub CLI e/ou GitLab CLI | abrir os PRs/MRs | https://cli.github.com e depois `gh auth login`; https://gitlab.com/gitlab-org/cli e depois `glab auth login` |
 
-Auditoria (instale as dos ecossistemas que você usa; o `osv-scanner` sozinho já cobre quase tudo):
+Só para a verificação de segurança (instale as dos ecossistemas que você usa; o `osv-scanner` sozinho já cobre quase tudo):
 
 | Ecossistema | Ferramenta usada | Instalação |
 |---|---|---|
@@ -89,45 +93,42 @@ cd src-tauri && cargo test
 
 ## Primeiro uso
 
-1. Instale e abra o app. Na primeira execução ele se registra para iniciar com
-   o sistema (dá para desligar em Configurações).
-2. Em **Configurações → Ferramentas**, confira se o Claude aparece como
-   "logado com a assinatura" e se o `gh`/`glab` está autenticado.
-3. Em **Repositórios → Adicionar repositório**, escolha uma ou várias pastas.
-   Cada uma precisa ter um remote `origin`. O app detecta o host, a branch
-   padrão e sugere um comando de verificação (ex.: `npm ci && npm run build && npm test`).
-   Revise esse comando no detalhe do repositório: é ele que decide se o PR sai
-   pronto ou como rascunho.
-4. Com "Varrer ao cadastrar" marcado, a primeira varredura entra na fila na
-   hora. Depois disso, ela roda toda semana no dia e na hora configurados
-   (padrão: segunda, a partir das 9h).
-5. Para pedir uma feature ou correção, abra o repositório, escolha o tipo,
-   escreva título e descrição e envie. Você é avisado quando o PR estiver pronto.
+1. Instale e abra o app. Na primeira execução ele se registra para iniciar com o sistema
+   (dá para desligar em Configurações).
+2. Se faltar algo essencial, um aviso aparece no topo. Em **Configurações → Ferramentas**,
+   confira se o Claude aparece como "logado com a assinatura" e se o `gh`/`glab` está autenticado.
+3. Clique em **Adicionar projeto** e escolha uma ou várias pastas. Cada uma precisa ter um
+   remote `origin`. O app detecta o host, a branch padrão e sugere um comando de testes
+   (ex.: `npm ci && npm run build && npm test`). Revise em **Ajustes do projeto**: é ele que
+   decide se o PR sai pronto ou como rascunho.
+4. Escreva o pedido e clique em **Pedir ao Claude** (Ctrl+Enter). Ctrl+N começa outro de qualquer tela.
 
-Fechar a janela só a esconde; o app continua na bandeja. Para sair de verdade,
-use **Sair** no menu da bandeja.
+Fechar a janela só a esconde; o app continua na bandeja. Para sair de verdade, use **Sair**
+no menu da bandeja.
 
-## Como cada job funciona
+## Como um pedido funciona
 
-1. Cria um `git worktree` isolado a partir de `origin/<branch padrão>`
-   (seu checkout e suas alterações locais não são tocados).
-2. Varredura: roda as auditorias e filtra pela severidade mínima.
-3. O Claude trabalha no worktree, sem permissão para commit, push ou `gh`/`glab`.
-4. O app roda o comando de verificação e, na varredura, audita de novo para
-   confirmar o que foi corrigido. Se algo falhar, retoma a mesma sessão do
-   Claude com o erro (até 2 rodadas extras, configurável).
-5. Commit, push da branch `ai-maintainer/...` e abertura do PR, que traz a
-   tabela das vulnerabilidades corrigidas e pendentes, o resultado dos testes e
-   os arquivos alterados. Se os testes falharam, o PR sai como rascunho.
-6. Notificação nativa. O app acompanha o PR e marca como mergeado ou fechado
-   quando você agir.
+1. O app cria um `git worktree` isolado a partir de `origin/<branch padrão>`: a sua pasta e as
+   suas alterações locais não são tocadas.
+2. Com **Mostrar um plano antes**, o Claude só lê o projeto e descreve o que fará. Ele
+   começa quando você aprova.
+3. O Claude trabalha no worktree, sem permissão para commit, push ou `gh`/`glab`. Se faltar
+   uma informação essencial, ele pergunta e espera.
+4. O app roda o comando de testes. Se falhar, devolve o erro ao Claude (até 2 rodadas extras, configurável).
+5. Commit, push da branch `ai-maintainer/...` e abertura do PR. Se os testes continuam
+   falhando, ele sai como rascunho. Pedidos feitos a partir de uma issue a fecham no merge.
+6. Uma mensagem nova retoma a mesma conversa e atualiza o mesmo PR. Se ele já foi
+   aceito ou fechado, as mudanças vão para um PR novo.
+
+A verificação de segurança audita as dependências, pede a correção ao Claude, testa, audita
+de novo e abre um PR com a tabela do que foi corrigido e do que ficou pendente.
 
 ## Configurações principais
 
 | Configuração | Padrão |
 |---|---|
-| Dia e hora da varredura semanal | segunda, 9h (horários perdidos rodam quando o app abre) |
-| Jobs em paralelo | 2 (no máximo 1 por repositório) |
+| Dia e hora da verificação de segurança | segunda, 9h (horários perdidos rodam quando o app abre) |
+| Pedidos ao mesmo tempo | 2 (no máximo 1 por projeto) |
 | Severidade mínima | baixa (severidade desconhecida sempre entra) |
 | Rodadas extras de correção | 2 |
 | PR em rascunho se os testes falharem | sim |
@@ -136,17 +137,17 @@ use **Sair** no menu da bandeja.
 | Idioma dos PRs | português do Brasil |
 | Permitir `ANTHROPIC_API_KEY` | não (força o uso da assinatura) |
 
-Por repositório: ativo, varredura semanal, branch padrão, comando de verificação
-e instruções extras para o Claude ("não atualize o React", "use pnpm"…).
+Por projeto: ativo, verificação de segurança (desligada ao adicionar), branch padrão,
+comando de testes e instruções extras para o Claude ("não atualize o React", "use pnpm"…).
 
 ## Sobre a assinatura do Claude
 
 O app chama o Claude Code instalado na sua máquina (`claude -p`). Ele usa o
 login que você fez no CLI, então cada job consome o limite de uso do seu plano.
 Quando o limite acaba, o job volta para a fila sozinho e roda de novo depois do
-horário de liberação. Com muitos repositórios, deixe "Jobs em paralelo" baixo
-e, se quiser, escolha um modelo e um nível de esforço mais leves para as
-varreduras em Configurações.
+horário de liberação. Com muitos repositórios, deixe "Pedidos ao mesmo tempo" baixo
+e, se quiser, escolha um modelo e um nível de esforço mais leves em
+Configurações.
 
 ## Problemas comuns
 
@@ -162,7 +163,7 @@ varreduras em Configurações.
 
 ## Dados
 
-Banco SQLite, logs e worktrees ficam na pasta de dados do app (mostrada no
+Banco SQLite, logs, imagens anexadas e worktrees ficam na pasta de dados do app (mostrada no
 rodapé de Configurações): `~/Library/Application Support/dev.albert.repo-maintainer`
 no macOS, `%APPDATA%\dev.albert.repo-maintainer` no Windows e
 `~/.local/share/dev.albert.repo-maintainer` no Linux.

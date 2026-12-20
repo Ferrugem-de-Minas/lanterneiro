@@ -2,22 +2,24 @@ import type { JobKind, JobStatus, Provider, Severity } from "./types";
 
 export const STATUS_LABEL: Record<JobStatus, string> = {
   queued: "Na fila",
-  running: "Rodando",
-  clean: "Sem vulnerabilidades",
-  pr_open: "PR aguardando revisão",
+  running: "Trabalhando",
+  waiting_user: "Esperando você",
+  clean: "Nada a corrigir",
+  pr_open: "Para revisar",
   pushed: "Branch enviada",
-  merged: "Mergeado",
+  merged: "Concluído",
   closed: "PR fechado",
-  no_changes: "Sem correção automática",
+  no_changes: "Sem solução automática",
   failed: "Falhou",
   cancelled: "Cancelado",
 };
 
-export type Tone = "neutral" | "info" | "good" | "warn" | "bad" | "accent";
+export type Tone = "neutral" | "info" | "good" | "warn" | "bad" | "accent" | "live";
 
 export const STATUS_TONE: Record<JobStatus, Tone> = {
   queued: "neutral",
-  running: "info",
+  running: "live",
+  waiting_user: "warn",
   clean: "good",
   pr_open: "accent",
   pushed: "accent",
@@ -30,7 +32,7 @@ export const STATUS_TONE: Record<JobStatus, Tone> = {
 
 export const KIND_LABEL: Record<JobKind, string> = {
   vuln_scan: "Segurança",
-  feature: "Feature",
+  feature: "Funcionalidade",
   bugfix: "Bug",
 };
 

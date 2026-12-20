@@ -6,5 +6,5 @@ export default defineConfig({
   plugins: [react()],
   clearScreen: false,
   server: { port: 1420, strictPort: true, watch: { ignored: ["**/src-tauri/**"] } },
-  build: { target: "es2021", outDir: "dist", emptyOutDir: true },
+  build: { assetsInlineLimit: 0, target: "es2021", outDir: "dist", emptyOutDir: true },
 });

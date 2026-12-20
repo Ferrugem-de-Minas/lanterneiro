@@ -1,7 +1,7 @@
 [package]
 name = "lanterneiro"
 version = "0.1.0"
-description = "Manutenção automática de repositórios git com Claude"
+description = "Peça funcionalidades e correções de bug ao Claude, em todos os seus projetos"
 authors = ["Albert"]
 edition = "2021"
 

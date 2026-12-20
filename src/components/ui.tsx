@@ -9,8 +9,7 @@ export function Badge({ tone = "neutral", children }: { tone?: Tone; children: R
 export function StatusBadge({ status, stage }: { status: JobStatus; stage?: string | null }) {
   return (
     <Badge tone={STATUS_TONE[status]}>
-      {status === "running" && <span className="pulse" aria-hidden />}
-      {status === "running" && stage ? stage : STATUS_LABEL[status]}
+      {status === "running" && stage ? stage[0].toUpperCase() + stage.slice(1) : STATUS_LABEL[status]}
     </Badge>
   );
 }

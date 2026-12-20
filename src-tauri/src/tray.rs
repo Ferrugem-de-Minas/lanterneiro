@@ -20,11 +20,12 @@ pub fn show_main(app: &AppHandle) {
 
 pub fn create(app: &AppHandle, paused: bool) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Abrir Lanterneiro", true, None::<&str>)?;
-    let scan = MenuItem::with_id(app, "scan_all", "Escanear todos agora", true, None::<&str>)?;
-    let pause = CheckMenuItem::with_id(app, "pause", "Pausar varreduras automáticas", true, paused, None::<&str>)?;
+    let new = MenuItem::with_id(app, "new_request", "Novo pedido", true, None::<&str>)?;
+    let scan = MenuItem::with_id(app, "scan_all", "Verificar segurança agora", true, None::<&str>)?;
+    let pause = CheckMenuItem::with_id(app, "pause", "Pausar verificações de segurança", true, paused, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &scan, &pause, &sep, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &new, &scan, &pause, &sep, &quit])?;
 
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("Lanterneiro")
@@ -32,10 +33,14 @@ pub fn create(app: &AppHandle, paused: bool) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id().as_ref() {
             "open" => show_main(app),
+            "new_request" => {
+                show_main(app);
+                app.state::<AppState>().events.emit("new-request", ());
+            }
             "scan_all" => {
                 let state = app.state::<AppState>();
                 let n = scan_all(&state);
-                crate::notify::send(Some(app), "Varredura iniciada", &format!("{n} repositório(s) na fila."));
+                crate::notify::send(Some(app), "Verificação de segurança iniciada", &format!("{n} repositório(s) na fila."));
             }
             "pause" => {
                 let state = app.state::<AppState>();
@@ -66,24 +71,24 @@ pub fn create(app: &AppHandle, paused: bool) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Enfileira varredura em todos os repositórios ativos.
+/// Enfileira varredura nos repositórios ativos que usam a verificação de segurança.
 pub fn scan_all(state: &AppState) -> usize {
     let repos = state.db.list_repos().unwrap_or_default();
     repos
         .iter()
-        .filter(|r| r.enabled)
+        .filter(|r| r.enabled && r.scan_enabled)
         .filter(|r| matches!(state.queue.enqueue_scan(r, Trigger::Manual), Ok(Some(_))))
         .count()
 }
 
-/// Mostra no tooltip quantos PRs aguardam a sua revisão.
+/// Mostra no tooltip o que espera por você: perguntas e PRs para revisar.
 pub fn refresh(app: &AppHandle, db: &Db) {
-    let open = db.count_with_status(JobStatus::PrOpen).unwrap_or(0);
+    let open = db.count_with_status(JobStatus::PrOpen).unwrap_or(0) + db.count_with_status(JobStatus::WaitingUser).unwrap_or(0);
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         let tip = match open {
             0 => "Lanterneiro".to_string(),
-            1 => "Lanterneiro — 1 PR aguardando revisão".to_string(),
-            n => format!("Lanterneiro — {n} PRs aguardando revisão"),
+            1 => "Lanterneiro: 1 pedido espera por você".to_string(),
+            n => format!("Lanterneiro: {n} pedidos esperam por você"),
         };
         let _ = tray.set_tooltip(Some(tip));
     }
