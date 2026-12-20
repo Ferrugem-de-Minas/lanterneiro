@@ -195,18 +195,54 @@ fn own_attachments(state: &AppState, paths: Vec<String>) -> CmdResult<Vec<String
 /// Guarda uma imagem colada ou escolhida e devolve o caminho dela.
 #[tauri::command]
 pub fn save_attachment(state: State<'_, AppState>, request: tauri::ipc::Request<'_>) -> CmdResult<String> {
+    let bytes = body_bytes(&request)?;
+    store_attachment(&state, &bytes)
+}
+
+fn store_attachment(state: &AppState, bytes: &[u8]) -> CmdResult<String> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static N: AtomicU64 = AtomicU64::new(0);
-    let bytes = body_bytes(&request)?;
     if bytes.len() > 10 * 1024 * 1024 {
         return Err("a imagem passa de 10 MB".into());
     }
-    let ext = image_type(&bytes).ok_or("só imagens PNG, JPEG, GIF ou WebP")?;
+    let ext = image_type(bytes).ok_or("só imagens PNG, JPEG, GIF ou WebP")?;
     std::fs::create_dir_all(&state.paths.attachments_dir).map_err(err)?;
     let name = format!("{}-{}.{ext}", chrono::Utc::now().timestamp_millis(), N.fetch_add(1, Ordering::Relaxed));
     let path = state.paths.attachments_dir.join(name);
     std::fs::write(&path, bytes).map_err(err)?;
     Ok(path.to_string_lossy().into_owned())
+}
+
+/// Imagem copiada (print, imagem de outro app) lida direto da área de
+/// transferência do sistema, para quando o Ctrl+V da página não a recebe,
+/// como no WebKitGTK do Linux. Sem imagem copiada, devolve `None`.
+#[tauri::command]
+pub async fn paste_image(state: State<'_, AppState>) -> CmdResult<Option<String>> {
+    let png = tokio::task::spawn_blocking(|| -> Option<Vec<u8>> {
+        let image = arboard::Clipboard::new().ok()?.get_image().ok()?;
+        rgba_to_png(image.width as u32, image.height as u32, &image.bytes)
+    })
+    .await
+    .map_err(err)?;
+    match png {
+        Some(png) => store_attachment(&state, &png).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// Codifica pixels RGBA em PNG.
+pub fn rgba_to_png(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+    if width == 0 || height == 0 || rgba.len() != width as usize * height as usize * 4 {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut enc = png::Encoder::new(&mut out, width, height);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut w = enc.write_header().ok()?;
+    w.write_image_data(rgba).ok()?;
+    w.finish().ok()?;
+    Some(out)
 }
 
 pub fn image_type(b: &[u8]) -> Option<&'static str> {
@@ -506,5 +542,22 @@ pub fn app_info(app: AppHandle, state: State<'_, AppState>) -> AppInfo {
         version: app.package_info().version.to_string(),
         data_dir: state.paths.data_dir.to_string_lossy().into_owned(),
         running_jobs: state.queue.running_count(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copied_pixels_become_a_png_attachment() {
+        let png = rgba_to_png(2, 1, &[255, 0, 0, 255, 0, 0, 255, 128]).unwrap();
+        assert_eq!(image_type(&png), Some("png"));
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info().unwrap();
+        let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+        reader.next_frame(&mut buf).unwrap();
+        assert_eq!(buf, [255, 0, 0, 255, 0, 0, 255, 128]);
+        assert!(rgba_to_png(2, 2, &[0; 4]).is_none());
+        assert!(rgba_to_png(0, 0, &[]).is_none());
     }
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errorText } from "../api";
+import { pastedImagePaths, pastedImages } from "../paste";
 import { Icon, toast } from "./ui";
 
 /** Imagem guardada pelo app, pronta para um `<img>`. */
@@ -46,10 +47,10 @@ export function useAttachments() {
   const [paths, setPaths] = useState<string[]>([]);
   const input = useRef<HTMLInputElement>(null);
 
-  async function add(files: Iterable<File>) {
+  async function add(files: Iterable<Blob | Promise<Blob>>) {
     for (const f of files) {
       try {
-        const p = await api.saveAttachment(f);
+        const p = await api.saveAttachment(await f);
         setPaths((prev) => [...prev, p]);
       } catch (e) {
         toast(errorText(e), "bad");
@@ -61,10 +62,26 @@ export function useAttachments() {
     paths,
     clear: () => setPaths([]),
     onPaste: (e: React.ClipboardEvent) => {
-      const images = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/"));
-      if (!images.length) return;
-      e.preventDefault();
-      add(images);
+      const data = e.clipboardData;
+      const images = pastedImages(data);
+      if (images.length) {
+        e.preventDefault();
+        add(images);
+        return;
+      }
+      const text = data.getData("text/uri-list") || data.getData("text/plain");
+      const copied = pastedImagePaths(text);
+      if (copied.length) {
+        e.preventDefault();
+        add((function* () {
+          for (const p of copied) yield api.readImage(p).then((b) => new Blob([new Uint8Array(b)]));
+        })());
+        return;
+      }
+      // No Linux a página nem sempre recebe a imagem: pede ao sistema.
+      if (!text) {
+        api.pasteImage().then((p) => p && setPaths((prev) => [...prev, p])).catch((err) => toast(errorText(err), "bad"));
+      }
     },
     button: (
       <>

@@ -62,8 +62,8 @@ beforeEach(() => {
 
 it("toda ferramenta descrita existe, e toda ação da api tem ferramenta", () => {
   expect(Object.keys(handlers).sort()).toEqual(tools.map((t) => t.name).sort());
-  // Só serve para desenhar a imagem na tela; a ferramenta mostra o caminho do arquivo.
-  const elsewhere = ["readAttachment"];
+  // Só servem à tela: desenhar a imagem e o Ctrl+V. O terminal anexa pelo caminho do arquivo.
+  const elsewhere = ["readAttachment", "pasteImage"];
   expect(Object.keys(api).filter((m) => !new RegExp(`api\\.${m}\\b`).test(source) && !elsewhere.includes(m))).toEqual([]);
 });
 
