@@ -59,7 +59,10 @@ export default function App() {
   }, [refreshRepos, newRequest]);
 
   async function addRepos() {
-    const picked = await open({ directory: true, multiple: true, title: "Escolha as pastas dos projetos" });
+    // Abre onde está o projeto adicionado por último: os próximos costumam ser vizinhos.
+    const newest = repos?.reduce<RepoView | null>((a, r) => (!a || new Date(r.createdAt) > new Date(a.createdAt) ? r : a), null);
+    const defaultPath = newest?.path.replace(/[\\/][^\\/]+[\\/]?$/, "") || undefined;
+    const picked = await open({ directory: true, multiple: true, defaultPath, title: "Escolha as pastas dos projetos" });
     if (!picked) return;
     setAdding(true);
     let last: RepoView | null = null;
