@@ -6,6 +6,10 @@ Em Minas, lanterneiro é quem conserta a lataria do carro. Aqui, ele cuida dos s
 repositórios: você escreve o que quer mudar ou o que está quebrado, e o Claude faz.
 Pedir, acompanhar, testar o resultado e aprovar acontece tudo na janela do app, sem terminal.
 
+> **Leve na memória: o Lanterneiro usa cerca de 136 MB de RAM.**
+> Sem Electron e sem Chromium embutido: a janela usa o WebKit que o Linux já tem, e o resto roda em Rust.
+> Medido no Ubuntu 24.04 depois de um dia aberto, somando todos os processos do app (PSS).
+
 ![Todos os pedidos](docs/screenshots/pedidos.png)
 
 - **Peça em qualquer projeto.** Escreva a funcionalidade ou o bug, cole imagens, ou
