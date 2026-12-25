@@ -211,3 +211,7 @@ Banco SQLite, logs, imagens anexadas e worktrees ficam na pasta de dados do app 
 rodapé de Configurações): `~/Library/Application Support/dev.albert.repo-maintainer`
 no macOS, `%APPDATA%\dev.albert.repo-maintainer` no Windows e
 `~/.local/share/dev.albert.repo-maintainer` no Linux.
+
+## Licença
+
+MIT. Veja [LICENSE](LICENSE).
