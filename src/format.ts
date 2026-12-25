@@ -39,6 +39,7 @@ export const KIND_LABEL: Record<JobKind, string> = {
 export const PROVIDER_LABEL: Record<Provider, string> = {
   github: "GitHub",
   gitlab: "GitLab",
+  bitbucket: "Bitbucket",
   unknown: "Outro host",
 };
 

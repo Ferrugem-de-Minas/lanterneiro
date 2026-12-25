@@ -1,6 +1,6 @@
 // Espelho dos tipos serializados pelo núcleo em Rust (src-tauri/src/models.rs).
 
-export type Provider = "github" | "gitlab" | "unknown";
+export type Provider = "github" | "gitlab" | "bitbucket" | "unknown";
 export type JobKind = "vuln_scan" | "feature" | "bugfix";
 export type JobStatus =
   | "queued"

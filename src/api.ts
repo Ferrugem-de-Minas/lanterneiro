@@ -80,6 +80,8 @@ export const api = {
   saveSettings: (settings: Settings) => invoke<Settings>("save_settings", { settings }),
   getAutostart: () => invoke<boolean>("get_autostart"),
   setAutostart: (enabled: boolean) => invoke<boolean>("set_autostart", { enabled }),
+  /** Vai para o cofre de senhas do sistema. `null` apaga. */
+  setBitbucketToken: (token: string | null) => invoke<void>("set_bitbucket_token", { token }),
   checkEnvironment: () => invoke<ToolStatus[]>("check_environment"),
   appInfo: () => invoke<AppInfo>("app_info"),
 };

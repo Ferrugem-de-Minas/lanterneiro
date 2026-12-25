@@ -1,5 +1,6 @@
 //! Abertura e acompanhamento de PRs/MRs. Usa os CLIs oficiais (`gh` e
-//! `glab`), que reaproveitam o login que você já tem no terminal.
+//! `glab`), que reaproveitam o login que você já tem no terminal. O Bitbucket
+//! não tem um, então usa a API (ver `bitbucket.rs`).
 
 use std::path::Path;
 use std::time::Duration;
@@ -7,6 +8,7 @@ use std::time::Duration;
 use anyhow::{anyhow, bail, Context, Result};
 use regex::Regex;
 
+use crate::bitbucket;
 use crate::events::JobCtx;
 use crate::models::Provider;
 use crate::process::{self, CmdSpec};
@@ -27,12 +29,21 @@ pub enum PrState {
     Closed,
 }
 
-pub fn cli_for(provider: Provider) -> Option<&'static str> {
-    match provider {
-        Provider::Github => Some("gh"),
-        Provider::Gitlab => Some("glab"),
-        Provider::Unknown => None,
-    }
+/// O que falta para o app abrir e acompanhar PRs neste host.
+pub async fn missing(provider: Provider) -> Option<String> {
+    let cli = match provider {
+        Provider::Github => "gh",
+        Provider::Gitlab => "glab",
+        Provider::Bitbucket => {
+            return match bitbucket::token().await {
+                Ok(Some(_)) => None,
+                Ok(None) => Some("salve o token do Bitbucket nas configurações para abrir PRs automaticamente".into()),
+                Err(e) => Some(format!("{e:#}")),
+            }
+        }
+        Provider::Unknown => return Some("o host não é GitHub, GitLab nem Bitbucket Cloud, abra o PR manualmente".into()),
+    };
+    (!process::program_exists(cli)).then(|| format!("instale e autentique `{cli}` para abrir PRs automaticamente"))
 }
 
 pub async fn create_pr(ctx: &JobCtx, provider: Provider, worktree: &Path, req: PrRequest<'_>) -> Result<String> {
@@ -67,6 +78,11 @@ pub async fn create_pr(ctx: &JobCtx, provider: Provider, worktree: &Path, req: P
             find_url(&out.combined(), r"https://\S+/-/merge_requests/\d+")
                 .ok_or_else(|| anyhow!("URL do MR não encontrada na saída do glab"))
         }
+        Provider::Bitbucket => {
+            let remote = process::run_ok(None, CmdSpec::new("git", worktree).args(["remote", "get-url", "origin"]).timeout(timeout)).await?;
+            let project = bitbucket::project_of(&remote.stdout).ok_or_else(|| anyhow!("endereço do repositório no Bitbucket inesperado"))?;
+            bitbucket::client().await?.create(&project, &req).await
+        }
         Provider::Unknown => bail!("host git não suportado para abrir PR automaticamente"),
     }
 }
@@ -92,6 +108,10 @@ pub async fn pr_state(provider: Provider, repo: &Path, url: &str) -> Result<PrSt
             let v: serde_json::Value = serde_json::from_str(&out.stdout)?;
             parse_state(v.get("state").and_then(|s| s.as_str()).unwrap_or_default())
         }
+        Provider::Bitbucket => {
+            let (_, project, number) = parse_pr_url(url)?;
+            bitbucket::client().await?.state(&project, number).await
+        }
         Provider::Unknown => bail!("host não suportado"),
     }
 }
@@ -101,6 +121,10 @@ pub async fn mark_ready(ctx: &JobCtx, provider: Provider, worktree: &Path, url: 
     let spec = match provider {
         Provider::Github => CmdSpec::new("gh", worktree).args(["pr", "ready", url]),
         Provider::Gitlab => CmdSpec::new("glab", worktree).args(["mr", "update", url.rsplit('/').next().unwrap_or_default(), "--ready"]),
+        Provider::Bitbucket => {
+            let (_, project, number) = parse_pr_url(url)?;
+            return bitbucket::client().await?.mark_ready(&project, number).await;
+        }
         Provider::Unknown => bail!("host não suportado"),
     };
     process::run_ok(Some(ctx), spec.timeout(Duration::from_secs(60))).await?;
@@ -125,6 +149,7 @@ pub async fn list_issues(provider: Provider, repo: &Path) -> Result<Vec<Issue>> 
         Provider::Github => CmdSpec::new("gh", repo)
             .args(["issue", "list", "--state", "open", "--limit", "50", "--json", "number,title,body,url,author,labels,createdAt"]),
         Provider::Gitlab => CmdSpec::new("glab", repo).args(["issue", "list", "--per-page", "50", "--output", "json"]),
+        Provider::Bitbucket => bail!("o Bitbucket não tem mais issues"),
         Provider::Unknown => bail!("só dá para buscar issues do GitHub e do GitLab"),
     };
     let out = process::run_ok(None, spec.timeout(Duration::from_secs(60))).await?;
@@ -199,7 +224,7 @@ pub struct PrComment {
 
 /// `https://host/dono/repo/pull/42` → host, `dono/repo` e 42.
 fn parse_pr_url(url: &str) -> Result<(String, String, u64)> {
-    let re = Regex::new(r"^https?://([^/]+)/(.+?)(?:/-)?/(?:pull|merge_requests)/(\d+)/?$")?;
+    let re = Regex::new(r"^https?://([^/]+)/(.+?)(?:/-)?/(?:pull|merge_requests|pull-requests)/(\d+)/?$")?;
     let c = re.captures(url).ok_or_else(|| anyhow!("endereço de PR inesperado: {url}"))?;
     Ok((c[1].to_string(), c[2].to_string(), c[3].parse()?))
 }
@@ -227,6 +252,7 @@ pub async fn pr_info(provider: Provider, repo: &Path, url: &str) -> Result<PrInf
             let (mr, notes) = tokio::join!(json(repo, "glab", &mr_args), json(repo, "glab", &notes_args));
             gitlab_info(&mr?, &notes.unwrap_or_else(no_comments), url)
         }
+        Provider::Bitbucket => bitbucket::client().await?.info(&project, number).await,
         Provider::Unknown => bail!("host não suportado"),
     }
 }
@@ -237,7 +263,7 @@ fn no_comments(e: anyhow::Error) -> serde_json::Value {
     serde_json::Value::Null
 }
 
-fn text(v: &serde_json::Value, pointer: &str) -> String {
+pub(crate) fn text(v: &serde_json::Value, pointer: &str) -> String {
     v.pointer(pointer).and_then(|x| x.as_str()).unwrap_or_default().to_string()
 }
 
@@ -319,12 +345,12 @@ fn gitlab_info(mr: &serde_json::Value, notes: &serde_json::Value, url: &str) -> 
     })
 }
 
-fn place(path: &str, line: Option<i64>) -> Option<String> {
+pub(crate) fn place(path: &str, line: Option<i64>) -> Option<String> {
     (!path.is_empty()).then(|| line.map_or(path.to_string(), |l| format!("{path}:{l}")))
 }
 
 /// Tira os vazios (aprovações sem texto) e põe em ordem de chegada.
-fn tidy(mut list: Vec<PrComment>) -> Vec<PrComment> {
+pub(crate) fn tidy(mut list: Vec<PrComment>) -> Vec<PrComment> {
     list.retain(|c| !c.body.trim().is_empty() && !c.id.is_empty());
     list.sort_by(|a, b| a.created_at.cmp(&b.created_at));
     list
@@ -354,6 +380,7 @@ pub async fn merge_pr(provider: Provider, repo: &Path, url: &str, head: &str) ->
             let spec = CmdSpec::new("glab", repo).args(["api", "--hostname", &host, "--method", "PUT", &path, "-f", &format!("sha={head}")]);
             process::run_ok(None, spec.timeout(minutes(3))).await.context("o GitLab não aceitou juntar o MR")?;
         }
+        Provider::Bitbucket => bitbucket::client().await?.merge(&project, number, head).await.context("o Bitbucket não aceitou juntar o PR")?,
         Provider::Unknown => bail!("host não suportado"),
     }
     pr_state(provider, repo, url).await
@@ -435,6 +462,7 @@ mod tests {
     fn review_info_from_both_hosts() {
         assert_eq!(parse_pr_url("https://github.com/o/r/pull/42").unwrap(), ("github.com".into(), "o/r".into(), 42));
         assert_eq!(parse_pr_url("https://git.x.com/a/b/c/-/merge_requests/7").unwrap(), ("git.x.com".into(), "a/b/c".into(), 7));
+        assert_eq!(parse_pr_url("https://bitbucket.org/w/r/pull-requests/9").unwrap(), ("bitbucket.org".into(), "w/r".into(), 9));
         assert!(parse_pr_url("https://github.com/o/r").is_err());
 
         let pr = serde_json::json!({"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"abc1234","baseRefName":"main",

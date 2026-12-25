@@ -22,7 +22,7 @@ Pedir, acompanhar, testar o resultado e aprovar acontece tudo na janela do app, 
   botão que abre a versão nova e a atual lado a lado, em cópias separadas da sua pasta.
 - **Aprove ali mesmo.** Testes, verificações do servidor, conflitos e comentários do PR
   aparecem no pedido. O Claude resolve conflitos e comentários quando você pede.
-- **Você decide.** O app abre o PR (GitHub) ou MR (GitLab) e avisa. Nada entra na branch padrão
+- **Você decide.** O app abre o PR (GitHub e Bitbucket) ou MR (GitLab) e avisa. Nada entra na branch padrão
   sem o seu clique em **Aprovar e juntar**, com confirmação.
 - **Muitos projetos?** Eles ficam agrupados por empresa, com ícone e busca (Ctrl+K).
 
@@ -72,6 +72,7 @@ Essenciais:
 | git | worktrees, commit e push | https://git-scm.com |
 | Claude Code CLI | o trabalho de correção e implementação | `npm install -g @anthropic-ai/claude-code` (ou o instalador oficial). Depois rode `claude` uma vez e faça `/login` com a sua conta Pro/Max. |
 | GitHub CLI e/ou GitLab CLI | abrir os PRs/MRs | https://cli.github.com e depois `gh auth login`; https://gitlab.com/gitlab-org/cli e depois `glab auth login` |
+| Token do Bitbucket Cloud | abrir os PRs no Bitbucket | crie em https://id.atlassian.com/manage-profile/security/api-tokens, com escopos `read:repository`, `read:pullrequest` e `write:pullrequest`, e salve em **Configurações → Ferramentas** |
 
 Só para a verificação de segurança (instale as dos ecossistemas que você usa; o `osv-scanner` sozinho já cobre quase tudo):
 
@@ -201,7 +202,8 @@ Configurações.
   pasta em Configurações → Pastas extras no PATH.
 - **O Claude diz que não está logado**: rode `claude` no terminal e use `/login`.
 - **O PR não abriu, só a branch foi enviada**: instale e autentique o `gh` ou
-  o `glab`, ou o host não é GitHub/GitLab.
+  o `glab`, ou salve o token do Bitbucket nas configurações. Outros hosts, inclusive
+  o Bitbucket Data Center, precisam que você abra o PR à mão.
 - **macOS bloqueia o app baixado**: builds sem assinatura da Apple precisam de
   clique direito → Abrir na primeira vez.
 

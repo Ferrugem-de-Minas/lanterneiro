@@ -485,6 +485,24 @@ export const handlers: Record<string, Handler> = {
     return settingsText();
   },
 
+  set_bitbucket_token: async (a, call) => {
+    if (a.remove) {
+      await call.confirm("Apagar o token do Bitbucket?", ["O app deixa de abrir e acompanhar PRs no Bitbucket."], "Apagar");
+      await api.setBitbucketToken(null);
+      call.done("Token do Bitbucket apagado");
+      return "token removed";
+    }
+    const typed = await call.ask(
+      "Salvar um token do Bitbucket?",
+      ["Crie em id.atlassian.com, em Segurança, Tokens de API, com escopos para o Bitbucket: read:repository, read:pullrequest e write:pullrequest.", "Fica no cofre de senhas do sistema."],
+      "Salvar",
+      [{ key: "token", label: "Token de API do Bitbucket", secret: true }],
+    );
+    await api.setBitbucketToken(typed.token);
+    call.done("Token do Bitbucket salvo");
+    return "token checked and saved";
+  },
+
   view_status: async () => {
     const [info, tools] = await Promise.all([api.appInfo(), api.checkEnvironment()]);
     return [

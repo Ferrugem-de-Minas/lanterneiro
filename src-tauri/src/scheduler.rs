@@ -12,7 +12,6 @@ use chrono::{DateTime, Datelike, Local, NaiveTime, TimeZone, Utc};
 
 use crate::git;
 use crate::models::*;
-use crate::process::program_exists;
 use crate::providers::{self, PrState};
 use crate::state::AppState;
 
@@ -92,8 +91,7 @@ async fn watch_prs(state: &AppState) {
     let jobs = state.db.jobs_with_status(JobStatus::PrOpen).unwrap_or_default();
     for job in jobs {
         let (Some(url), Ok(repo)) = (job.pr_url.clone(), state.db.get_repo(job.repo_id)) else { continue };
-        let Some(cli) = providers::cli_for(repo.provider) else { continue };
-        if !program_exists(cli) {
+        if providers::missing(repo.provider).await.is_some() {
             continue;
         }
         match providers::pr_state(repo.provider, &PathBuf::from(&repo.path), &url).await {

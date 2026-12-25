@@ -14,7 +14,6 @@ use crate::claude::{self, ClaudeRequest, SessionGone};
 use crate::events::JobCtx;
 use crate::git::{self, Start};
 use crate::models::{Job, JobKind, Message, Provider, Repo};
-use crate::process::program_exists;
 use crate::prompts::{self, ClaudeReport, PrContext};
 use crate::providers::{self, PrRequest, PrState};
 use crate::settings::Settings;
@@ -469,15 +468,8 @@ async fn finalize(
         issue_url: w.job.issue_url.as_deref(),
     });
 
-    let Some(cli) = providers::cli_for(w.provider) else {
-        return Ok(Outcome::Pushed {
-            summary: format!("{summary}. Branch `{}` enviada; o host não é GitHub/GitLab, abra o PR manualmente.", w.branch),
-        });
-    };
-    if !program_exists(cli) {
-        return Ok(Outcome::Pushed {
-            summary: format!("{summary}. Branch `{}` enviada; instale e autentique `{cli}` para abrir PRs automaticamente.", w.branch),
-        });
+    if let Some(why) = providers::missing(w.provider).await {
+        return Ok(Outcome::Pushed { summary: format!("{summary}. Branch `{}` enviada; {why}.", w.branch) });
     }
 
     ctx.stage("abrindo PR");

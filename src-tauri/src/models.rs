@@ -32,6 +32,7 @@ macro_rules! str_enum {
 str_enum!(Provider {
     Github => "github",
     Gitlab => "gitlab",
+    Bitbucket => "bitbucket",
     Unknown => "unknown",
 });
 

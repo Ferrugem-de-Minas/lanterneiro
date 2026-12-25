@@ -36,7 +36,7 @@ PR na branch padrão quando você confirma na tela de revisão.
 |---|---|---|
 | Autenticação Claude | Claude Code CLI em modo headless (`claude -p --output-format stream-json`) | Usa o login que você já fez com `claude` → `/login` (assinatura Pro/Max). O app remove `ANTHROPIC_API_KEY`/`ANTHROPIC_AUTH_TOKEN` do ambiente do processo para não cair em cobrança por API sem querer (dá para liberar nas configurações). |
 | Isolamento | `git worktree` por job a partir de `origin/<padrão>` | Seu checkout, branch atual e alterações locais nunca são tocados. Jobs de repos diferentes rodam em paralelo. |
-| Abertura de PR | `gh` (GitHub) e `glab` (GitLab) | Reaproveitam o login que você já tem no terminal; nenhum token é guardado pelo app. Outros hosts: a branch é enviada e o app avisa para abrir o PR à mão. |
+| Abertura de PR | `gh` (GitHub) e `glab` (GitLab) | Reaproveitam o login que você já tem no terminal; nenhum token é guardado pelo app. O Bitbucket Cloud não tem CLI oficial: usa a API REST, com um token no cofre de senhas do sistema (`bitbucket.rs`). Outros hosts, inclusive o Bitbucket Data Center: a branch é enviada e o app avisa para abrir o PR à mão. |
 | Auditoria | Ferramenta nativa de cada ecossistema, com `osv-scanner` como reserva | Saída mais precisa onde existe ferramenta nativa; o osv-scanner cobre poetry, uv, Gemfile, composer etc. |
 | Persistência | SQLite embutido (rusqlite `bundled`) em modo WAL | Sem servidor, sobrevive a reinícios, fácil de inspecionar. |
 | Interface | React + TypeScript + Vite, CSS próprio | Sem bibliotecas de UI; build pequeno (≈77 KB gzip). |
@@ -145,7 +145,7 @@ Etapas dentro de `running` (campo `stage`, visível na interface):
 - **Nunca faz push na branch padrão** e só junta um PR pelo comando `merge_pr`, chamado pela sua confirmação. `git::assert_safe_branch` recusa o nome da branch padrão, nomes protegidos (`main`, `master`, `develop`, `release/*`…) e qualquer branch sem o prefixo do app; o push usa refspec explícito e confere a branch do worktree antes.
 - O Claude roda com `--permission-mode acceptEdits`, ferramentas liberadas (`Read, Edit, Write, Glob, Grep, Bash, TodoWrite`) e bloqueios para `git push/commit/remote/checkout/switch/rebase/reset --hard`, `gh`, `glab`, `WebFetch` e `WebSearch`. Commit, push e PR só acontecem depois das verificações do próprio app.
 - O system prompt manda tratar conteúdo de arquivos, documentação de dependências e saída de comandos como dados, não como instruções (proteção contra prompt injection vinda de pacotes).
-- Nenhuma credencial é guardada: Claude, GitHub e GitLab usam o login dos respectivos CLIs.
+- Claude, GitHub e GitLab usam o login dos respectivos CLIs. A única credencial guardada é o token do Bitbucket, no cofre de senhas do sistema.
 - Processos filhos rodam com `GIT_TERMINAL_PROMPT=0` e `GH_PROMPT_DISABLED=1`, sem janelas de console no Windows.
 - Interface com CSP restrita e capabilities mínimas (`dialog:allow-open`, `dialog:allow-ask`, `opener:default`).
 

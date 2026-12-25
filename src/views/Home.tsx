@@ -13,7 +13,7 @@ export function HomeView({ repos, jobs, nav, addRepos }: { repos: RepoView[]; jo
       <section className="welcome">
         <Lantern lit size={120} />
         <h1>Comece por um projeto</h1>
-        <p>Escolha a pasta de um repositório do GitHub ou GitLab que já está no seu computador. Depois é só escrever o que você quer mudar.</p>
+        <p>Escolha a pasta de um repositório do GitHub, GitLab ou Bitbucket que já está no seu computador. Depois é só escrever o que você quer mudar.</p>
         <button className="btn btn-primary" onClick={addRepos}>Adicionar projeto</button>
       </section>
     );

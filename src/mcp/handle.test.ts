@@ -154,3 +154,13 @@ it("esperar volta assim que o pedido para, e abrir o resultado precisa do comand
   expect(await go("open_result", { request: 1 })).toContain("http://localhost:1");
   expect(called("open_preview").length).toBe(1);
 });
+
+it("o token do Bitbucket é digitado na janela e não volta", async () => {
+  await expect(go("set_bitbucket_token", {}, no())).rejects.toThrow(DECLINED);
+  expect(called("set_bitbucket_token")).toEqual([]);
+  const reply = await go("set_bitbucket_token", {}, testCall(() => ({ token: "ATATT-segredo" })));
+  expect(called("set_bitbucket_token")[0]).toEqual({ token: "ATATT-segredo" });
+  expect(reply + JSON.stringify(history.get())).not.toContain("segredo");
+  await go("set_bitbucket_token", { remove: true });
+  expect(called("set_bitbucket_token")[1]).toEqual({ token: null });
+});

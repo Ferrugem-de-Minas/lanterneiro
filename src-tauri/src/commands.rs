@@ -523,6 +523,12 @@ pub fn set_autostart(app: AppHandle, enabled: bool) -> CmdResult<bool> {
     al.is_enabled().map_err(err)
 }
 
+/// O token vai para o cofre do sistema. Sem token, apaga o que estava lá.
+#[tauri::command]
+pub async fn set_bitbucket_token(token: Option<String>) -> CmdResult<()> {
+    crate::bitbucket::set_token(token).await.map_err(err)
+}
+
 #[tauri::command]
 pub async fn check_environment(state: State<'_, AppState>) -> CmdResult<Vec<ToolStatus>> {
     Ok(env_check::check(&state.settings()).await)

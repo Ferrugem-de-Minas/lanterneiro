@@ -177,11 +177,12 @@ export function SettingsView() {
                     <div className="strong">{t.name}</div>
                     <div className="muted small">{t.category}</div>
                   </td>
-                  <td>{t.ok ? <Badge tone="good">ok</Badge> : t.found ? <Badge tone="warn">atenção</Badge> : <Badge tone={t.category === "essencial" ? "bad" : "neutral"}>não instalado</Badge>}</td>
+                  <td>{t.ok ? <Badge tone="good">ok</Badge> : t.found ? <Badge tone="warn">atenção</Badge> : <Badge tone={t.category === "essencial" ? "bad" : "neutral"}>{t.id === "bitbucket" ? "sem token" : "não instalado"}</Badge>}</td>
                   <td className="small">
                     {t.version && <div className="mono">{t.version}</div>}
                     {t.detail && <div>{t.detail}</div>}
                     {!t.ok && <div className="muted mono">{t.hint}</div>}
+                    {t.id === "bitbucket" && <BitbucketToken saved={t.ok} changed={check} />}
                   </td>
                 </tr>
               ))}
@@ -195,5 +196,43 @@ export function SettingsView() {
         </p>
       )}
     </section>
+  );
+}
+
+/** O token não volta para a tela: só dá para trocar ou apagar. */
+function BitbucketToken({ saved, changed }: { saved: boolean; changed: () => void }) {
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState(false);
+  const send = (value: string | null) => {
+    setBusy(true);
+    api
+      .setBitbucketToken(value)
+      .then(() => {
+        setToken("");
+        toast(value ? "Token do Bitbucket salvo." : "Token do Bitbucket apagado.", "good");
+        changed();
+      })
+      .catch((e) => toast(errorText(e), "bad"))
+      .finally(() => setBusy(false));
+  };
+  if (saved)
+    return (
+      <button className="btn btn-small" disabled={busy} onClick={() => send(null)}>
+        Apagar token
+      </button>
+    );
+  return (
+    <form
+      className="row gap"
+      onSubmit={(e) => {
+        e.preventDefault();
+        send(token);
+      }}
+    >
+      <input className="input mono" type="password" autoComplete="off" aria-label="Token de API do Bitbucket" placeholder="Token de API do Bitbucket" value={token} onChange={(e) => setToken(e.target.value)} />
+      <button className="btn btn-small" disabled={busy || !token.trim()}>
+        {busy ? "Conferindo…" : "Salvar token"}
+      </button>
+    </form>
   );
 }

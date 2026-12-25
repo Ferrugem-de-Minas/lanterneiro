@@ -17,6 +17,7 @@ pub mod preview;
 pub mod process;
 pub mod prompts;
 pub mod providers;
+pub mod bitbucket;
 pub mod queue;
 pub mod scheduler;
 pub mod settings;
@@ -164,6 +165,7 @@ pub fn run() {
             commands::get_autostart,
             commands::set_autostart,
             commands::check_environment,
+            commands::set_bitbucket_token,
             commands::app_info,
             mcp::mcp_command,
             mcp::mcp_attention,

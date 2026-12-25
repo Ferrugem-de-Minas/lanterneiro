@@ -97,6 +97,15 @@ pub async fn check(settings: &Settings) -> Vec<ToolStatus> {
         out.push(t);
     }
 
+    let hint = format!("{}; depois salve o token abaixo", crate::bitbucket::TOKEN_HINT);
+    let mut t = tool("bitbucket", "Bitbucket Cloud (token de API)", "host", None, &hint);
+    match crate::bitbucket::token().await {
+        Ok(Some(_)) => (t.found, t.ok, t.detail) = (true, true, Some("token salvo no cofre de senhas do sistema".into())),
+        Ok(None) => {}
+        Err(e) => t.detail = Some(format!("{e:#}")),
+    }
+    out.push(t);
+
     let audits: [(&str, &str, &str, &[&str], &str); 7] = [
         ("osv-scanner", "osv-scanner (cobre quase todos os ecossistemas)", "osv-scanner", &["--version"],
          "brew install osv-scanner  ou  go install github.com/google/osv-scanner/v2/cmd/osv-scanner@latest"),

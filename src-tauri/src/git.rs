@@ -78,6 +78,9 @@ pub fn detect_provider(url: &str) -> Provider {
         Provider::Github
     } else if host.contains("gitlab") {
         Provider::Gitlab
+    } else if host == "bitbucket.org" || host.ends_with(".bitbucket.org") {
+        // O Bitbucket Data Center, instalado na empresa, tem outra API.
+        Provider::Bitbucket
     } else {
         Provider::Unknown
     }
@@ -416,7 +419,8 @@ mod tests {
         assert_eq!(remote_host("https://user:tok@github.com/a/b").as_deref(), Some("github.com"));
         assert_eq!(detect_provider("git@github.com:o/r.git"), Provider::Github);
         assert_eq!(detect_provider("https://gitlab.empresa.com.br/o/r.git"), Provider::Gitlab);
-        assert_eq!(detect_provider("https://bitbucket.org/o/r.git"), Provider::Unknown);
+        assert_eq!(detect_provider("https://bitbucket.org/o/r.git"), Provider::Bitbucket);
+        assert_eq!(detect_provider("https://bitbucket.empresa.com.br/o/r.git"), Provider::Unknown);
     }
 
     #[test]

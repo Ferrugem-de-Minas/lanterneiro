@@ -961,6 +961,25 @@
     }
   },
   {
+    "name": "set_bitbucket_token",
+    "description": "Saves the API token that lets the app open and follow pull requests in Bitbucket Cloud, or removes it. The user types the token in the Lanterneiro window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "remove": {
+          "type": "boolean",
+          "description": "Remove the saved token."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
     "name": "view_status",
     "description": "Shows the version of the app, the programs it needs and what is missing.",
     "inputSchema": {

@@ -25,7 +25,9 @@ export function RepoDetailView({ id, repos, nav }: { id: number; repos: RepoView
   if (!repo) return <p className="muted">Projeto não encontrado.</p>;
 
   const scans = jobs.filter((j) => j.kind === "vuln_scan");
-  const TABS: [Tab, string][] = [["requests", "Pedidos"], ["issues", "Issues"], ["security", "Segurança"], ["settings", "Ajustes do projeto"]];
+  const TABS = ([["requests", "Pedidos"], ["issues", "Issues"], ["security", "Segurança"], ["settings", "Ajustes do projeto"]] as [Tab, string][])
+    // O Bitbucket Cloud não tem mais issues.
+    .filter(([t]) => t !== "issues" || repo.provider !== "bitbucket");
 
   return (
     <section>
